@@ -197,11 +197,11 @@ function Thread:fetch_member(user_id, with_member)
     return require("../http/route").new(self.http):get_thread_member(self.id, user_id, with_member)
 end
 
-function Thread:delete()
+function Thread:delete(reason)
     if not self.http then
         error("Thread has no http client attached, cannot delete", 0)
     end
-    return self.http:delete("/channels/" .. self.id)
+    return self.http:delete("/channels/" .. self.id, reason and { reason = reason } or nil)
 end
 
 return Thread

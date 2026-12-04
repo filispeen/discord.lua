@@ -347,11 +347,14 @@ function Message:edit(content, opts)
 end
 
 -- Deletes this message via DELETE /channels/{channel_id}/messages/{id}.
-function Message:delete()
+function Message:delete(reason)
     if not self.http then
         error("Message has no http client attached, cannot delete")
     end
-    return self.http:delete("/channels/" .. self.channel_id .. "/messages/" .. self.id)
+    return self.http:delete(
+        "/channels/" .. self.channel_id .. "/messages/" .. self.id,
+        reason and { reason = reason } or nil
+    )
 end
 
 local function url_encode(str)
@@ -362,8 +365,8 @@ end
 
 -- Normalizes an emoji argument to Discord's reaction path segment
 -- format: "name" for unicode, "name:id" for custom. Accepts a raw
--- string (stripping surrounding <> like pycord's convert_emoji_reaction),
--- or a table with .name/.id (as found on Reaction.emoji/gateway payloads).
+-- string (stripping <:name:id> / <a:name:id> markup), or a table
+-- with .name/.id (as found on Reaction.emoji/gateway payloads).
 local function normalize_emoji(emoji)
     if type(emoji) == "table" then
         if emoji.id then
@@ -372,6 +375,10 @@ local function normalize_emoji(emoji)
         return tostring(emoji.name or emoji.emoji or emoji)
     end
     local s = tostring(emoji)
+    local custom = s:match("^<a?:(.+)>$")
+    if custom then
+        return custom
+    end
     return (s:gsub("^<", ""):gsub(">$", ""))
 end
 
@@ -443,6 +450,9 @@ function Message:get_reaction_users(emoji, opts)
     end
     if opts.after then
         params.after = opts.after
+    end
+    if opts.type ~= nil then
+        params.type = opts.type
     end
     local Route = require("../http/route")
     local User = require("./user")
@@ -550,7 +560,7 @@ function Message:create_thread(opts)
     }
 
     local endpoint = "/channels/" .. self.channel_id .. "/messages/" .. self.id .. "/threads"
-    local created = self.http:post(endpoint, payload)
+    local created = self.http:post(endpoint, payload, opts.reason and { reason = opts.reason } or nil)
     return Thread.new(created, nil, self.http)
 end
 

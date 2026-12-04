@@ -43,6 +43,7 @@ function Sticker.new(data, guild, http)
     self.description = data.description or nil
     self.pack_id = data.pack_id or nil
     self.type = data.type or 1
+    self.format_type = data.format_type
     self.user = data.user or nil
     self.guild = guild
     self.guild_id = data.guild_id or (guild and guild.id)
@@ -59,9 +60,15 @@ function Sticker.new(data, guild, http)
     return self
 end
 
--- Get sticker URL
+-- Get sticker URL (format_type: 1 PNG, 2 APNG, 3 LOTTIE json, 4 GIF)
 function Sticker:get_url()
-    return "https://cdn.discordapp.com/stickers/" .. self.id .. ".png"
+    local ext = "png"
+    if self.format_type == 3 then
+        ext = "json"
+    elseif self.format_type == 4 then
+        ext = "gif"
+    end
+    return "https://cdn.discordapp.com/stickers/" .. self.id .. "." .. ext
 end
 
 -- Get pack URL

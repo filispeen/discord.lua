@@ -53,10 +53,9 @@
 --   channel:create_invite(opts) -> Invite
 --     opts.max_age / opts.max_uses / opts.temporary / opts.unique: standard
 --     invite options, all optional.
---     opts.target_users_file: string or nil - CSV content listing target
---     user ids, restricts the invite to only those users. Mirrors pycord's
---     create_invite(target_users_file=...), see models.invite for the
---     JSON-vs-multipart caveat.
+--     opts.target_users_file: string, File, or nil - CSV content listing
+--     target user ids, uploaded via multipart/form-data to restrict the
+--     invite to only those users.
 --     POST /channels/{id}/invites.
 --
 --   channel:create_thread(opts) -> Thread
@@ -286,7 +285,10 @@ function Channel:create_forum_post(opts)
     if not self:is_forum() then error("Channel:create_forum_post() requires a forum or media channel", 0) end
     if not self.http then error("Channel has no http client attached, cannot create forum post", 0) end
     if not opts.name then error("Channel:create_forum_post() requires opts.name", 0) end
-    local message = opts.message or {}
+    local message = {}
+    for key, value in pairs(opts.message or {}) do
+        message[key] = value
+    end
     if opts.content ~= nil then message.content = opts.content end
     local payload = { name = opts.name, message = message, applied_tags = opts.applied_tags }
     if opts.auto_archive_duration ~= nil then payload.auto_archive_duration = opts.auto_archive_duration end
@@ -337,6 +339,14 @@ function Channel:iter_archived_threads(opts)
     local Paginator = require("../core/paginator")
     local Route = require("../http/route")
     local Thread = require("./thread")
+    -- Public and private archived thread endpoints paginate by ISO8601
+    -- archive_timestamp; only joined_private paginates by thread snowflake id.
+    local cursor_for
+    if opts.kind == "joined_private" then
+        cursor_for = function(thread) return thread.id end
+    else
+        cursor_for = function(thread) return thread.archive_timestamp end
+    end
     return Paginator.new(function(page)
         local data = Route.new(self.http):get_archived_threads(self.id, opts.kind, page)
         local threads = {}
@@ -349,6 +359,7 @@ function Channel:iter_archived_threads(opts)
         limit = opts.limit,
         cursor = opts.before,
         cursor_key = "before",
+        cursor_for = cursor_for,
         extract = function(result) return result.threads end,
         has_more = function(result) return result.data and result.data.has_more end,
     }):iter()

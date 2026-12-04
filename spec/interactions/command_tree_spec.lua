@@ -150,6 +150,29 @@ describe("CommandTree", function()
         assert.equals("PATCH", http.calls[2].method)
     end)
 
+    it("syncs a command when an option removes a previously set field", function()
+        local remote = {
+            {
+                id = "1",
+                name = "volume",
+                description = "Sets volume",
+                type = 1,
+                options = {
+                    { name = "amount", description = "Level", type = 4, required = true, max_value = 100 },
+                },
+            },
+        }
+        local http = make_http({ ["/applications/1/commands"] = remote })
+        local tree = CommandTree.new(http)
+        tree:add(ApplicationCommand.new("volume", "Sets volume", {
+            { name = "amount", description = "Level", type = 4, required = true },
+        }))
+
+        tree:sync("1")
+
+        assert.equals("PATCH", http.calls[2].method)
+    end)
+
     it("syncs each guild's commands to their own endpoint", function()
         local http = make_http({})
         local tree = CommandTree.new(http)
@@ -235,6 +258,24 @@ describe("CommandTree", function()
             })
 
             assert.equals(cmd, resolved)
+        end)
+
+        it("disambiguates commands with the same name using interaction.data.type", function()
+            local tree = CommandTree.new(make_http({}))
+            local slash_cmd = ApplicationCommand.new("info", "Shows info")
+            slash_cmd.callback = function() end
+            local user_cmd = ApplicationCommand.new("info", "")
+            user_cmd.type = ApplicationCommand.TYPE_USER
+            user_cmd.callback = function() end
+
+            tree:add(slash_cmd)
+            tree:add(user_cmd)
+
+            local resolved_slash = tree:resolve({ data = { name = "info", type = 1 } })
+            local resolved_user = tree:resolve({ data = { name = "info", type = 2 } })
+
+            assert.equals(slash_cmd, resolved_slash)
+            assert.equals(user_cmd, resolved_user)
         end)
 
         it("returns nil, {} when no command matches", function()

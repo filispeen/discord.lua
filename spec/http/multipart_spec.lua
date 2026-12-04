@@ -38,4 +38,17 @@ describe("multipart", function()
         assert.is_falsy(body:find("b\r\nc", 1, true))
         assert.is_truthy(body:find("Content-Type: application/octet-stream", 1, true))
     end)
+
+    it("builds plain form fields and custom-named file parts without payload_json", function()
+        local body, content_type = Multipart.build_form(
+            { name = "wave", description = "hi", tags = "wave" },
+            { { name = "file", filename = "wave.png", content_type = "image/png", data = "PNGDATA" } }
+        )
+        assert.is_falsy(body:find('name="payload_json"', 1, true))
+        assert.is_truthy(body:find('name="name"', 1, true))
+        assert.is_truthy(body:find('name="description"', 1, true))
+        assert.is_truthy(body:find('name="tags"', 1, true))
+        assert.is_truthy(body:find('name="file"; filename="wave.png"', 1, true))
+        assert.is_truthy(content_type:find("multipart/form-data; boundary=", 1, true))
+    end)
 end)

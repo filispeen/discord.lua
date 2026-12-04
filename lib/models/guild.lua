@@ -420,11 +420,14 @@ function Guild:iter_audit_logs(opts)
         error("Guild has no http client attached, cannot iterate audit logs", 0)
     end
     local route = require("../http/route").new(self.http)
+    -- Discord audit logs treat before and after as mutually exclusive cursors.
+    local use_after = opts.after ~= nil and opts.before == nil
+    local cursor_key = use_after and "after" or "before"
+    local initial_cursor = use_after and opts.after or opts.before
     return Paginator.new(function(page)
         local params = {
             limit = page.limit,
-            before = page.before,
-            after = opts.after,
+            [cursor_key] = page[cursor_key],
             user_id = opts.user_id,
             action_type = opts.action_type,
         }
@@ -437,8 +440,8 @@ function Guild:iter_audit_logs(opts)
     end, {
         page_size = opts.page_size or 100,
         limit = opts.limit,
-        cursor = opts.before,
-        cursor_key = "before",
+        cursor = initial_cursor,
+        cursor_key = cursor_key,
     }):iter()
 end
 
@@ -555,7 +558,7 @@ function Guild:edit_widget(opts)
         payload.enabled = opts.enabled
     end
 
-    route:edit_widget(self.id, payload)
+    route:edit_widget(self.id, payload, opts.reason)
     return nil
 end
 
@@ -657,9 +660,14 @@ end
 function Guild:modify_incident_actions(opts)
     if not self.http then error("Guild has no http client attached, cannot modify incident actions", 0) end
     opts = opts or {}
+    local json = require("../core/json_compat")
     local payload = {}
-    if opts.invites_disabled_until ~= nil then payload.invites_disabled_until = opts.invites_disabled_until end
-    if opts.dms_disabled_until ~= nil then payload.dms_disabled_until = opts.dms_disabled_until end
+    if opts.invites_disabled_until ~= nil then
+        payload.invites_disabled_until = opts.invites_disabled_until == false and json.null or opts.invites_disabled_until
+    end
+    if opts.dms_disabled_until ~= nil then
+        payload.dms_disabled_until = opts.dms_disabled_until == false and json.null or opts.dms_disabled_until
+    end
     local Route = require("../http/route")
     local IncidentsData = require("./incidents")
     return IncidentsData.new(Route.new(self.http):modify_guild_incident_actions(self.id, payload, opts.reason))

@@ -133,19 +133,19 @@ describe("Guild", function()
             local events = guild:fetch_scheduled_events()
 
             assert.equals(1, #calls)
-            assert.equals("/guilds/guild1/scheduled-events?with_user_count=1", calls[1].endpoint)
+            assert.equals("/guilds/guild1/scheduled-events?with_user_count=true", calls[1].endpoint)
             assert.equals(2, #events)
             assert.equals("Community night", events[1].name)
             assert.equals(guild, events[1].guild)
         end)
 
-        it("omits with_user_count when explicitly disabled", function()
+        it("sets with_user_count=false when explicitly disabled", function()
             local http, calls = make_http({})
             local guild = Guild.new({ id = "guild1", name = "Test" }, http)
 
             guild:fetch_scheduled_events(false)
 
-            assert.equals("/guilds/guild1/scheduled-events?with_user_count=0", calls[1].endpoint)
+            assert.equals("/guilds/guild1/scheduled-events?with_user_count=false", calls[1].endpoint)
         end)
     end)
 
@@ -156,7 +156,7 @@ describe("Guild", function()
 
             local event = guild:fetch_scheduled_event("1")
 
-            assert.equals("/guilds/guild1/scheduled-events/1?with_user_count=1", calls[1].endpoint)
+            assert.equals("/guilds/guild1/scheduled-events/1?with_user_count=true", calls[1].endpoint)
             assert.equals("Community night", event.name)
         end)
     end)
@@ -580,8 +580,8 @@ describe("Guild", function()
             local calls = {}
             return {
                 calls = calls,
-                patch = function(_self, endpoint, payload)
-                    table.insert(calls, { method = "patch", endpoint = endpoint, payload = payload })
+                patch = function(_self, endpoint, payload, opts)
+                    table.insert(calls, { method = "patch", endpoint = endpoint, payload = payload, opts = opts })
                     return patch_response
                 end,
             }
@@ -594,16 +594,17 @@ describe("Guild", function()
             end)
         end)
 
-        it("PATCHes the guild widget endpoint with enabled and channel_id", function()
+        it("PATCHes the guild widget endpoint with enabled, channel_id, and reason", function()
             local http = make_widget_http({ enabled = true, channel_id = "c1" })
             local guild = Guild.new({ id = "guild1", name = "Test" }, http)
 
-            local result = guild:edit_widget({ enabled = true, channel_id = "c1" })
+            local result = guild:edit_widget({ enabled = true, channel_id = "c1", reason = "setup" })
 
             assert.equals(1, #http.calls)
             assert.equals("/guilds/guild1/widget", http.calls[1].endpoint)
             assert.equals(true, http.calls[1].payload.enabled)
             assert.equals("c1", http.calls[1].payload.channel_id)
+            assert.equals("setup", http.calls[1].opts.reason)
             assert.is_nil(result)
         end)
 
@@ -625,6 +626,32 @@ describe("Guild", function()
 
             assert.is_nil(http.calls[1].payload.enabled)
             assert.is_nil(http.calls[1].payload.channel_id)
+        end)
+    end)
+
+    describe("Guild:iter_audit_logs", function()
+        it("paginates with after without also sending before", function()
+            local endpoints = {}
+            local http = {
+                get = function(_self, endpoint)
+                    endpoints[#endpoints + 1] = endpoint
+                    if #endpoints == 1 then
+                        return { audit_log_entries = { { id = "10", action_type = 20 }, { id = "11", action_type = 20 } } }
+                    end
+                    return { audit_log_entries = {} }
+                end,
+            }
+            local guild = Guild.new({ id = "guild1", name = "Test" }, http)
+            local ids = {}
+            for entry in guild:iter_audit_logs({ page_size = 2, after = "5" }) do
+                ids[#ids + 1] = entry.id
+            end
+
+            assert.same({ "10", "11" }, ids)
+            assert.is_truthy(endpoints[1]:find("after=5", 1, true))
+            assert.is_falsy(endpoints[1]:find("before=", 1, true))
+            assert.is_truthy(endpoints[2]:find("after=11", 1, true))
+            assert.is_falsy(endpoints[2]:find("before=", 1, true))
         end)
     end)
 end)

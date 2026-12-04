@@ -310,6 +310,7 @@ function Shard:_on_close(code, reason)
     if code == 4007 or code == 4009 then
         self._state.session_id = nil
         self._state.seq = 0
+        self._state.resume_gateway_url = nil
     end
     local terminal = { [4004] = true, [4010] = true, [4011] = true, [4012] = true, [4013] = true, [4014] = true }
     if terminal[code] then
@@ -360,8 +361,12 @@ function Shard:_build_identify()
     end
     if self.client._initial_status or self.client._initial_activity then
         local activity_payload = self.client._initial_activity and self.client._initial_activity:to_dict()
+        local initial_status = self.client._initial_status or "online"
+        if initial_status == "offline" then
+            initial_status = "invisible"
+        end
         identify_data.presence = {
-            status = self.client._initial_status or "online",
+            status = initial_status,
             activities = activity_payload and { activity_payload } or {},
             since = 0,
             afk = false,
@@ -425,6 +430,7 @@ function Shard:dispatch(event)
             end
             self._state.session_id = nil
             self._state.seq = 0
+            self._state.resume_gateway_url = nil
             self:identify(self:_build_identify())
         end)
         return

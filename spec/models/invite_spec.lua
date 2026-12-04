@@ -138,7 +138,7 @@ describe("Invite", function()
             end)
         end)
 
-        it("GETs the target-users-job endpoint", function()
+        it("GETs the target-users/job-status endpoint", function()
             local calls = {}
             local http = {
                 get = function(_self, endpoint)
@@ -151,7 +151,7 @@ describe("Invite", function()
             local status = invite:fetch_target_users_job_status()
 
             assert.equals(1, #calls)
-            assert.equals("/invites/abc123/target-users-job", calls[1])
+            assert.equals("/invites/abc123/target-users/job-status", calls[1])
             assert.equals("completed", status.status)
         end)
     end)
@@ -165,19 +165,19 @@ describe("Invite", function()
         end)
 
         it("requires opts.target_users_file", function()
-            local http = { patch = function() return {} end }
+            local http = { request = function() return "" end }
             local invite = Invite.new({ code = "abc123" }, http)
             assert.has_error(function()
                 invite:edit_target_users({})
             end)
         end)
 
-        it("PATCHes the target-users endpoint and returns an updated Invite", function()
+        it("PUTs multipart target_users_file to the target-users endpoint and handles 204", function()
             local calls = {}
             local http = {
-                patch = function(_self, endpoint, payload)
-                    table.insert(calls, { endpoint = endpoint, payload = payload })
-                    return { code = "abc123", target_users_file = payload.target_users_file }
+                request = function(_self, method, endpoint, opts)
+                    table.insert(calls, { method = method, endpoint = endpoint, opts = opts })
+                    return ""
                 end,
             }
             local invite = Invite.new({ code = "abc123" }, http)
@@ -185,7 +185,10 @@ describe("Invite", function()
             local updated = invite:edit_target_users({ target_users_file = "111\n222" })
 
             assert.equals(1, #calls)
+            assert.equals("PUT", calls[1].method)
             assert.equals("/invites/abc123/target-users", calls[1].endpoint)
+            assert.equals("target_users_file", calls[1].opts.files[1].name)
+            assert.equals("111\n222", calls[1].opts.files[1].data)
             assert.same({ "111", "222" }, updated.target_users:as_user_ids())
         end)
     end)

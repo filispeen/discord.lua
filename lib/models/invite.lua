@@ -36,17 +36,19 @@
 --     Invite.target_users.as_user_ids(). nil if the invite has no
 --     target users restriction.
 --
+--   invite:fetch_target_users() -> string
+--     GET /invites/{code}/target-users. Returns the raw CSV content of
+--     target user IDs configured for this invite.
+--
 --   invite:fetch_target_users_job_status() -> table
---     GET /invites/{code}/target-users-job. The target_users_file upload
---     Discord uses is processed asynchronously; this reports that job's
---     current status ({status = "pending"|"completed"|"failed", ...}).
+--     GET /invites/{code}/target-users/job-status. The target_users_file
+--     upload Discord uses is processed asynchronously; this reports that
+--     job's current status.
 --
 --   invite:edit_target_users(opts) -> Invite
---     opts.target_users_file: string - CSV content listing target user ids,
---     one per line (matches pycord's users_to_csv output). Note: this
---     codebase's http client is JSON only, so unlike pycord's multipart
---     file upload, the CSV content is sent as a JSON string field rather
---     than an actual file part.
+--     PUT /invites/{code}/target-users with multipart/form-data.
+--     opts.target_users_file: string or File - CSV content listing target
+--     user ids, one per line (matches pycord's users_to_csv output).
 
 local class = require("../core/class")
 
@@ -162,6 +164,16 @@ function Invite:is_full()
     return self.uses >= self.max_uses
 end
 
+function Invite:fetch_target_users()
+    if not self.http then
+        error("Invite has no http client attached, cannot fetch target users", 0)
+    end
+
+    local Route = require("../http/route")
+    local route = Route.new(self.http)
+    return route:get_invite_target_users(self.code)
+end
+
 function Invite:fetch_target_users_job_status()
     if not self.http then
         error("Invite has no http client attached, cannot fetch target users job status", 0)
@@ -187,7 +199,13 @@ function Invite:edit_target_users(opts)
         target_users_file = opts.target_users_file,
     })
 
-    return Invite.new(updated, self.http)
+    if type(updated) == "table" and updated.code then
+        return Invite.new(updated, self.http)
+    end
+
+    local csv = type(opts.target_users_file) == "table" and opts.target_users_file.data or opts.target_users_file
+    self.target_users = make_target_users(csv)
+    return self
 end
 
 return Invite

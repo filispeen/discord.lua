@@ -110,5 +110,33 @@ describe("BridgeContext", function()
             local ctx = BridgeContext.new(slash_ctx, "app")
             assert.equals("bar", ctx.args.foo)
         end)
+
+        it("forwards defer options and sends followups with application_id fallback and merged flags", function()
+            local defer_call, followup_call
+            local slash_ctx = make_slash_ctx()
+            slash_ctx.application_id = "app_from_source"
+            slash_ctx.bot = {
+                rest = {
+                    create_interaction_response = function(_self, id, token, payload)
+                        defer_call = { id = id, token = token, payload = payload }
+                    end,
+                    create_followup_message = function(_self, app_id, token, payload)
+                        followup_call = { app_id = app_id, token = token, payload = payload }
+                        return { id = "m1" }
+                    end,
+                },
+            }
+            local ctx = BridgeContext.new(slash_ctx, "app")
+
+            ctx:defer({ ephemeral = true, flags = 32768 })
+            local body = { content = "hello", flags = 32768 }
+            ctx.followup:send(body, { ephemeral = true })
+
+            assert.equals(5, defer_call.payload.type)
+            assert.equals(32768 + 64, defer_call.payload.data.flags)
+            assert.equals("app_from_source", followup_call.app_id)
+            assert.equals(32768 + 64, followup_call.payload.flags)
+            assert.equals(32768, body.flags)
+        end)
     end)
 end)

@@ -22,9 +22,13 @@ local function fake_http()
             table.insert(calls, { method = "PUT", endpoint = endpoint, payload = payload })
             return true
         end,
-        delete = function(_self, endpoint)
-            table.insert(calls, { method = "DELETE", endpoint = endpoint })
+        delete = function(_self, endpoint, opts)
+            table.insert(calls, { method = "DELETE", endpoint = endpoint, opts = opts })
             return true
+        end,
+        get = function(_self, endpoint)
+            table.insert(calls, { method = "GET", endpoint = endpoint })
+            return { { id = "u1" } }
         end,
     }
 end
@@ -102,11 +106,12 @@ describe("Message", function()
         local http = fake_http()
         local message = Message.new({ id = "1", channel_id = "c1" }, http)
 
-        message:delete()
+        message:delete("cleanup")
 
         assert.equals(1, #http.calls)
         assert.equals("DELETE", http.calls[1].method)
         assert.equals("/channels/c1/messages/1", http.calls[1].endpoint)
+        assert.equals("cleanup", http.calls[1].opts.reason)
     end)
 
     it("wraps raw reaction payloads into Reaction instances", function()
@@ -142,8 +147,23 @@ describe("Message", function()
         local message = Message.new({ id = "1", channel_id = "c1" }, http)
 
         message:add_reaction({ name = "pog", id = "9" })
+        message:add_reaction("<:pog:9>")
+        message:add_reaction("<a:dance:10>")
 
         assert.equals("/channels/c1/messages/1/reactions/pog:9/@me", http.calls[1].endpoint)
+        assert.equals("/channels/c1/messages/1/reactions/pog:9/@me", http.calls[2].endpoint)
+        assert.equals("/channels/c1/messages/1/reactions/dance:10/@me", http.calls[3].endpoint)
+    end)
+
+    it("forwards reaction type filter on get_reaction_users", function()
+        local http = fake_http()
+        local message = Message.new({ id = "1", channel_id = "c1" }, http)
+
+        message:get_reaction_users("<:pog:9>", { limit = 10, type = 1 })
+
+        assert.is_truthy(http.calls[1].endpoint:find("^/channels/c1/messages/1/reactions/pog:9%?"))
+        assert.is_truthy(http.calls[1].endpoint:find("type=1", 1, true))
+        assert.is_truthy(http.calls[1].endpoint:find("limit=10", 1, true))
     end)
 
     it("errors on add_reaction when no http client is attached", function()

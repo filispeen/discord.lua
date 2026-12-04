@@ -52,6 +52,7 @@
 --     all optional.
 
 local class = require("../core/class")
+local json = require("../core/json_compat")
 
 local ScheduledEvent = class("ScheduledEvent")
 
@@ -68,10 +69,10 @@ local function apply(self, data)
     self.creator_id = data.creator_id
     self.creator = data.creator
     self.entity_type = data.entity_type
-    self.channel_id = data.channel_id
+    self.channel_id = data.channel_id == json.null and nil or data.channel_id
 
     local metadata = data.entity_metadata
-    self.location = metadata and metadata.location or nil
+    self.location = type(metadata) == "table" and metadata.location or nil
 end
 
 function ScheduledEvent.new(data, guild, http)
@@ -116,10 +117,13 @@ function ScheduledEvent:edit(opts)
     if opts.channel_id ~= nil then
         payload.channel_id = opts.channel_id
         payload.entity_type = opts.entity_type or 2
-        payload.entity_metadata = nil
+        if self.entity_type == 3 then
+            payload.entity_metadata = json.null
+        end
     end
     if opts.location ~= nil then
-        payload.channel_id = nil
+        -- Discord requires explicit channel_id: null when changing entity_type to EXTERNAL (3).
+        payload.channel_id = json.null
         payload.entity_type = 3
         payload.entity_metadata = { location = opts.location }
     end
@@ -145,11 +149,12 @@ function ScheduledEvent:cancel(reason)
     return self:edit({ status = 4, reason = reason })
 end
 
-function ScheduledEvent:delete()
+function ScheduledEvent:delete(reason)
     if not self.http then
         error("ScheduledEvent has no http client attached, cannot delete", 0)
     end
-    return self.http:delete("/guilds/" .. self.guild_id .. "/scheduled-events/" .. self.id)
+    local request_opts = reason and { reason = reason } or nil
+    return self.http:delete("/guilds/" .. self.guild_id .. "/scheduled-events/" .. self.id, request_opts)
 end
 
 function ScheduledEvent:fetch_subscribers(opts)
@@ -160,7 +165,7 @@ function ScheduledEvent:fetch_subscribers(opts)
 
     local parts = {
         "limit=" .. tostring(opts.limit or 100),
-        "with_member=" .. (opts.with_member and "1" or "0"),
+        "with_member=" .. (opts.with_member and "true" or "false"),
     }
     if opts.before then
         table.insert(parts, "before=" .. tostring(opts.before))

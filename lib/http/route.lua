@@ -29,6 +29,54 @@ local function opts_with_reason(reason)
     return nil
 end
 
+local function encode_query_part(value)
+    return (tostring(value):gsub("[^%w%-%._~,]", function(char)
+        return string.format("%%%02X", string.byte(char))
+    end))
+end
+
+local function query_string(params)
+    if not params then
+        return ""
+    end
+    local keys = {}
+    for key, value in pairs(params) do
+        if value ~= nil then
+            keys[#keys + 1] = key
+        end
+    end
+    if #keys == 0 then
+        return ""
+    end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local parts = {}
+    for _, key in ipairs(keys) do
+        local value = params[key]
+        if type(value) == "table" then
+            value = table.concat(value, ",")
+        end
+        parts[#parts + 1] = encode_query_part(key) .. "=" .. encode_query_part(value)
+    end
+    return "?" .. table.concat(parts, "&")
+end
+
+local function make_target_users_file_part(target_users_file)
+    if type(target_users_file) == "table" then
+        return {
+            name = "target_users_file",
+            filename = target_users_file.filename or "target_users.csv",
+            content_type = target_users_file.content_type or "text/csv",
+            data = target_users_file.data or "",
+        }
+    end
+    return {
+        name = "target_users_file",
+        filename = "target_users.csv",
+        content_type = "text/csv",
+        data = tostring(target_users_file),
+    }
+end
+
 -- Users
 
 function Route:get_user(user_id)
@@ -58,17 +106,7 @@ function Route:delete_channel(channel_id, reason)
 end
 
 function Route:get_channel_messages(channel_id, params)
-    local query = ""
-    if params then
-        local parts = {}
-        for key, value in pairs(params) do
-            table.insert(parts, key .. "=" .. tostring(value))
-        end
-        if #parts > 0 then
-            query = "?" .. table.concat(parts, "&")
-        end
-    end
-    return self.http:get("/channels/" .. channel_id .. "/messages" .. query)
+    return self.http:get("/channels/" .. channel_id .. "/messages" .. query_string(params))
 end
 
 function Route:edit_channel_permissions(channel_id, target_id, payload, reason)
@@ -156,11 +194,11 @@ function Route:get_member(guild_id, user_id)
 end
 
 function Route:get_members(guild_id, limit, after)
-    local query = "?limit=" .. tostring(limit or 1)
+    local params = { limit = limit or 1 }
     if after then
-        query = query .. "&after=" .. tostring(after)
+        params.after = after
     end
-    return self.http:get("/guilds/" .. guild_id .. "/members" .. query)
+    return self.http:get("/guilds/" .. guild_id .. "/members" .. query_string(params))
 end
 
 function Route:edit_member(guild_id, user_id, payload, reason)
@@ -180,8 +218,8 @@ end
 
 -- Bans
 
-function Route:get_bans(guild_id)
-    return self.http:get("/guilds/" .. guild_id .. "/bans")
+function Route:get_bans(guild_id, params)
+    return self.http:get("/guilds/" .. guild_id .. "/bans" .. query_string(params))
 end
 
 function Route:get_ban(guild_id, user_id)
@@ -256,17 +294,9 @@ function Route:unpin_message(channel_id, message_id, reason)
 end
 
 function Route:get_reaction_users(channel_id, message_id, emoji, params)
-    local query = ""
-    if params then
-        local parts = {}
-        for key, value in pairs(params) do
-            parts[#parts + 1] = key .. "=" .. tostring(value)
-        end
-        if #parts > 0 then
-            query = "?" .. table.concat(parts, "&")
-        end
-    end
-    return self.http:get("/channels/" .. channel_id .. "/messages/" .. message_id .. "/reactions/" .. emoji .. query)
+    return self.http:get(
+        "/channels/" .. channel_id .. "/messages/" .. message_id .. "/reactions/" .. emoji .. query_string(params)
+    )
 end
 
 function Route:get_active_threads(guild_id)
@@ -274,14 +304,7 @@ function Route:get_active_threads(guild_id)
 end
 
 function Route:get_archived_threads(channel_id, kind, params)
-    local query = ""
-    if params then
-        local parts = {}
-        for key, value in pairs(params) do
-            if value ~= nil then parts[#parts + 1] = key .. "=" .. tostring(value) end
-        end
-        if #parts > 0 then query = "?" .. table.concat(parts, "&") end
-    end
+    local query = query_string(params)
     local suffix = kind == "private" and "/private" or "/public"
     if kind == "joined_private" then
         suffix = "/users/@me/threads/archived/private"
@@ -305,7 +328,17 @@ end
 
 function Route:start_forum_thread(channel_id, payload, files, reason)
     local endpoint = "/channels/" .. channel_id .. "/threads"
-    if files and #files > 0 then return self.http:post_multipart(endpoint, payload, files, opts_with_reason(reason)) end
+    if files and #files > 0 then
+        local Multipart = require("./multipart")
+        local copy = {}
+        for key, value in pairs(payload or {}) do
+            copy[key] = value
+        end
+        if type(copy.message) == "table" and copy.message.attachments == nil then
+            copy.message = Multipart.with_attachments(copy.message, files)
+        end
+        return self.http:post_multipart(endpoint, copy, files, opts_with_reason(reason))
+    end
     return self.http:post(endpoint, payload, opts_with_reason(reason))
 end
 
@@ -381,11 +414,31 @@ function Route:get_guild_sticker(guild_id, sticker_id)
     return self.http:get("/guilds/" .. guild_id .. "/stickers/" .. sticker_id)
 end
 
+-- Discord's Create Guild Sticker endpoint requires multipart/form-data with
+-- individual name/description/tags fields and a "file" part (not payload_json).
 function Route:create_guild_sticker(guild_id, payload, files, reason)
-    if files and #files > 0 then
-        return self.http:post_multipart("/guilds/" .. guild_id .. "/stickers", payload, files, opts_with_reason(reason))
+    local endpoint = "/guilds/" .. guild_id .. "/stickers"
+    local file = files and files[1]
+    if file then
+        local file_part = {
+            name = "file",
+            filename = file.filename or "sticker.png",
+            content_type = file.content_type or "image/png",
+            data = file.data,
+        }
+        if self.http.request then
+            local opts = opts_with_reason(reason) or {}
+            opts.form_fields = {
+                name = payload and payload.name,
+                description = (payload and payload.description) or "",
+                tags = payload and payload.tags,
+            }
+            opts.files = { file_part }
+            return self.http:request("POST", endpoint, opts)
+        end
+        return self.http:post_multipart(endpoint, payload, { file_part }, opts_with_reason(reason))
     end
-    return self.http:post("/guilds/" .. guild_id .. "/stickers", payload, opts_with_reason(reason))
+    return self.http:post(endpoint, payload, opts_with_reason(reason))
 end
 
 function Route:edit_guild_sticker(guild_id, sticker_id, payload, reason)
@@ -398,14 +451,15 @@ end
 
 -- Interaction responses
 
-function Route:create_interaction_response(interaction_id, interaction_token, payload, files)
-    return self.http:post_interaction_callback(interaction_id, interaction_token, payload, files)
+function Route:create_interaction_response(interaction_id, interaction_token, payload, files, options)
+    return self.http:post_interaction_callback(interaction_id, interaction_token, payload, files, options)
 end
 
 function Route:edit_interaction_response(application_id, interaction_token, payload, files)
     local endpoint = "/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/@original"
     if files and #files > 0 then
-        return self.http:patch_multipart(endpoint, payload, files)
+        local Multipart = require("./multipart")
+        return self.http:patch_multipart(endpoint, Multipart.with_attachments(payload, files), files)
     end
     return self.http:patch(endpoint, payload)
 end
@@ -421,7 +475,8 @@ end
 function Route:create_followup_message(application_id, interaction_token, payload, files)
     local endpoint = "/webhooks/" .. application_id .. "/" .. interaction_token
     if files and #files > 0 then
-        return self.http:post_multipart(endpoint, payload, files)
+        local Multipart = require("./multipart")
+        return self.http:post_multipart(endpoint, Multipart.with_attachments(payload, files), files)
     end
     return self.http:post(endpoint, payload)
 end
@@ -433,7 +488,8 @@ end
 function Route:edit_followup_message(application_id, interaction_token, message_id, payload, files)
     local endpoint = "/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/" .. message_id
     if files and #files > 0 then
-        return self.http:patch_multipart(endpoint, payload, files)
+        local Multipart = require("./multipart")
+        return self.http:patch_multipart(endpoint, Multipart.with_attachments(payload, files), files)
     end
     return self.http:patch(endpoint, payload)
 end
@@ -481,59 +537,74 @@ end
 
 -- Invites
 
+-- When target_users_file is supplied, Discord requires multipart/form-data
+-- with payload_json and a target_users_file CSV file part.
 function Route:create_channel_invite(channel_id, payload, reason)
-    return self.http:post("/channels/" .. channel_id .. "/invites", payload, opts_with_reason(reason))
+    local endpoint = "/channels/" .. channel_id .. "/invites"
+    local target_users_file = payload and payload.target_users_file
+    if target_users_file then
+        local json_payload = {}
+        for key, value in pairs(payload) do
+            if key ~= "target_users_file" then
+                json_payload[key] = value
+            end
+        end
+        local file_part = make_target_users_file_part(target_users_file)
+        if self.http.request then
+            local opts = opts_with_reason(reason) or {}
+            opts.body = json_payload
+            opts.form_fields = {}
+            opts.files = { file_part }
+            return self.http:request("POST", endpoint, opts)
+        end
+        if self.http.post_multipart then
+            return self.http:post_multipart(endpoint, json_payload, { file_part }, opts_with_reason(reason))
+        end
+    end
+    return self.http:post(endpoint, payload, opts_with_reason(reason))
 end
 
 function Route:get_invite(invite_code, params)
-    local query = ""
-    if params then
-        local parts = {}
-        for key, value in pairs(params) do
-            table.insert(parts, key .. "=" .. tostring(value))
-        end
-        if #parts > 0 then
-            query = "?" .. table.concat(parts, "&")
-        end
-    end
-    return self.http:get("/invites/" .. invite_code .. query)
+    return self.http:get("/invites/" .. invite_code .. query_string(params))
 end
 
 function Route:delete_invite(invite_code, reason)
     return self.http:delete("/invites/" .. invite_code, opts_with_reason(reason))
 end
 
+function Route:get_invite_target_users(invite_code)
+    return self.http:get("/invites/" .. invite_code .. "/target-users")
+end
+
 function Route:get_invite_target_users_job_status(invite_code)
-    return self.http:get("/invites/" .. invite_code .. "/target-users-job")
+    return self.http:get("/invites/" .. invite_code .. "/target-users/job-status")
 end
 
 function Route:edit_invite_target_users(invite_code, payload)
-    return self.http:patch("/invites/" .. invite_code .. "/target-users", payload)
+    local endpoint = "/invites/" .. invite_code .. "/target-users"
+    local target_users_file = type(payload) == "table" and payload.target_users_file or payload
+    local file_part = make_target_users_file_part(target_users_file)
+    if self.http.request then
+        return self.http:request("PUT", endpoint, {
+            form_fields = {},
+            files = { file_part },
+        })
+    end
+    if self.http.put_multipart then
+        return self.http:put_multipart(endpoint, nil, { file_part })
+    end
+    return self.http:put(endpoint, { target_users_file = target_users_file })
 end
 
 -- Scheduled events
 
-local function query_string(params)
-    local query = ""
-    if params then
-        local parts = {}
-        for key, value in pairs(params) do
-            table.insert(parts, key .. "=" .. tostring(value))
-        end
-        if #parts > 0 then
-            query = "?" .. table.concat(parts, "&")
-        end
-    end
-    return query
-end
-
 function Route:get_guild_scheduled_events(guild_id, with_user_count)
-    local query = query_string({ with_user_count = with_user_count and 1 or 0 })
+    local query = query_string({ with_user_count = with_user_count and "true" or "false" })
     return self.http:get("/guilds/" .. guild_id .. "/scheduled-events" .. query)
 end
 
 function Route:get_guild_scheduled_event(guild_id, event_id, with_user_count)
-    local query = query_string({ with_user_count = with_user_count and 1 or 0 })
+    local query = query_string({ with_user_count = with_user_count and "true" or "false" })
     return self.http:get("/guilds/" .. guild_id .. "/scheduled-events/" .. event_id .. query)
 end
 
@@ -558,8 +629,7 @@ end
 -- Audit Log
 
 function Route:get_audit_logs(guild_id, params)
-    local query = query_string(params)
-    return self.http:get("/guilds/" .. guild_id .. "/audit-logs" .. query)
+    return self.http:get("/guilds/" .. guild_id .. "/audit-logs" .. query_string(params))
 end
 
 -- Welcome Screen
@@ -578,8 +648,8 @@ function Route:get_widget(guild_id)
     return self.http:get("/guilds/" .. guild_id .. "/widget.json")
 end
 
-function Route:edit_widget(guild_id, payload)
-    return self.http:patch("/guilds/" .. guild_id .. "/widget", payload)
+function Route:edit_widget(guild_id, payload, reason)
+    return self.http:patch("/guilds/" .. guild_id .. "/widget", payload, opts_with_reason(reason))
 end
 
 -- Stage Instances
@@ -672,15 +742,7 @@ function Route:get_skus(application_id)
 end
 
 function Route:get_entitlements(application_id, params)
-    local parts = {}
-    for key, value in pairs(params or {}) do
-        if value ~= nil then
-            if type(value) == "table" then value = table.concat(value, ",") end
-            parts[#parts + 1] = key .. "=" .. tostring(value)
-        end
-    end
-    local suffix = #parts > 0 and "?" .. table.concat(parts, "&") or ""
-    return self.http:get("/applications/" .. application_id .. "/entitlements" .. suffix)
+    return self.http:get("/applications/" .. application_id .. "/entitlements" .. query_string(params))
 end
 
 function Route:consume_entitlement(application_id, entitlement_id)
@@ -696,12 +758,7 @@ function Route:delete_test_entitlement(application_id, entitlement_id)
 end
 
 function Route:get_sku_subscriptions(sku_id, params)
-    local parts = {}
-    for key, value in pairs(params or {}) do
-        if value ~= nil then parts[#parts + 1] = key .. "=" .. tostring(value) end
-    end
-    local suffix = #parts > 0 and "?" .. table.concat(parts, "&") or ""
-    return self.http:get("/skus/" .. sku_id .. "/subscriptions" .. suffix)
+    return self.http:get("/skus/" .. sku_id .. "/subscriptions" .. query_string(params))
 end
 
 function Route:get_subscription(sku_id, subscription_id)

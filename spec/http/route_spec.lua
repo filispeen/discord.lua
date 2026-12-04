@@ -90,4 +90,91 @@ describe("Route parity endpoints", function()
         assert.equals("/guilds/g1/onboarding", calls[6].endpoint)
         assert.equals("/guilds/g1/incident-actions", calls[7].endpoint)
     end)
+
+    it("sends guild sticker creation as multipart form fields with a file part", function()
+        local calls = {}
+        local http = {
+            request = function(_self, method, endpoint, opts)
+                calls[#calls + 1] = { method = method, endpoint = endpoint, opts = opts }
+                return { id = "st1" }
+            end,
+        }
+        local route = Route.new(http)
+        route:create_guild_sticker(
+            "g1",
+            { name = "wave", description = "hello", tags = "wave" },
+            { { filename = "wave.png", content_type = "image/png", data = "PNG" } },
+            "adding sticker"
+        )
+
+        assert.equals("POST", calls[1].method)
+        assert.equals("/guilds/g1/stickers", calls[1].endpoint)
+        assert.equals("wave", calls[1].opts.form_fields.name)
+        assert.equals("hello", calls[1].opts.form_fields.description)
+        assert.equals("wave", calls[1].opts.form_fields.tags)
+        assert.equals("file", calls[1].opts.files[1].name)
+        assert.equals("adding sticker", calls[1].opts.reason)
+        assert.is_nil(calls[1].opts.body)
+    end)
+
+    it("uses Discord API v10 invite target-users routes and multipart uploads", function()
+        local calls = {}
+        local http = {
+            get = function(_self, endpoint)
+                calls[#calls + 1] = { method = "GET", endpoint = endpoint }
+                return { status = 2 }
+            end,
+            request = function(_self, method, endpoint, opts)
+                calls[#calls + 1] = { method = method, endpoint = endpoint, opts = opts }
+                return ""
+            end,
+        }
+        local route = Route.new(http)
+        route:get_invite_target_users("abc")
+        route:get_invite_target_users_job_status("abc")
+        route:edit_invite_target_users("abc", { target_users_file = "111\n222" })
+        route:create_channel_invite("c1", { max_age = 60, target_users_file = "111\n222" }, "vip")
+
+        assert.equals("/invites/abc/target-users", calls[1].endpoint)
+        assert.equals("/invites/abc/target-users/job-status", calls[2].endpoint)
+        assert.equals("PUT", calls[3].method)
+        assert.equals("/invites/abc/target-users", calls[3].endpoint)
+        assert.equals("target_users_file", calls[3].opts.files[1].name)
+        assert.equals("111\n222", calls[3].opts.files[1].data)
+        assert.equals("POST", calls[4].method)
+        assert.equals("/channels/c1/invites", calls[4].endpoint)
+        assert.equals(60, calls[4].opts.body.max_age)
+        assert.is_nil(calls[4].opts.body.target_users_file)
+        assert.equals("target_users_file", calls[4].opts.files[1].name)
+        assert.equals("vip", calls[4].opts.reason)
+    end)
+
+    it("supports bans pagination, widget reason, and attachment metadata on interaction webhooks", function()
+        local File = require("./models/file")
+        local calls = {}
+        local http = {
+            get = function(_self, endpoint)
+                calls[#calls + 1] = { method = "GET", endpoint = endpoint }
+                return {}
+            end,
+            patch = function(_self, endpoint, payload, opts)
+                calls[#calls + 1] = { method = "PATCH", endpoint = endpoint, payload = payload, opts = opts }
+                return {}
+            end,
+            post_multipart = function(_self, endpoint, payload, files)
+                calls[#calls + 1] = { method = "POST", endpoint = endpoint, payload = payload, files = files }
+                return {}
+            end,
+        }
+        local route = Route.new(http)
+        route:get_bans("g1", { limit = 50, after = "u1" })
+        route:edit_widget("g1", { enabled = true }, "enable widget")
+        route:create_followup_message("app", "tok", { content = "file" }, { File.from_bytes("x", "a.txt") })
+
+        assert.is_truthy(calls[1].endpoint:find("/guilds/g1/bans?", 1, true))
+        assert.is_truthy(calls[1].endpoint:find("limit=50", 1, true))
+        assert.is_truthy(calls[1].endpoint:find("after=u1", 1, true))
+        assert.equals("enable widget", calls[2].opts.reason)
+        assert.equals("a.txt", calls[3].payload.attachments[1].filename)
+    end)
 end)

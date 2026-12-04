@@ -45,6 +45,52 @@ describe("model paginators", function()
         assert.same({ "t2", "t1" }, ids)
     end)
 
+    it("paginates public archived threads by archive_timestamp and joined_private by snowflake id", function()
+        local public_endpoints = {}
+        local public_channel = Channel.new({ id = "c1" }, { id = "g1" }, {
+            get = function(_, endpoint)
+                public_endpoints[#public_endpoints + 1] = endpoint
+                if #public_endpoints == 1 then
+                    return {
+                        has_more = true,
+                        threads = {
+                            { id = "t2", thread_metadata = { archive_timestamp = "2026-01-02T00:00:00Z" } },
+                        },
+                    }
+                end
+                return { has_more = false, threads = { { id = "t1" } } }
+            end,
+        })
+        local public_ids = {}
+        for thread in public_channel:iter_archived_threads({ page_size = 1 }) do
+            public_ids[#public_ids + 1] = thread.id
+        end
+        assert.same({ "t2", "t1" }, public_ids)
+        assert.is_truthy(public_endpoints[2]:find("before=2026%-01%-02T00%%3A00%%3A00Z"))
+
+        local joined_endpoints = {}
+        local joined_channel = Channel.new({ id = "c1" }, { id = "g1" }, {
+            get = function(_, endpoint)
+                joined_endpoints[#joined_endpoints + 1] = endpoint
+                if #joined_endpoints == 1 then
+                    return {
+                        has_more = true,
+                        threads = {
+                            { id = "t9", thread_metadata = { archive_timestamp = "2026-01-02T00:00:00Z" } },
+                        },
+                    }
+                end
+                return { has_more = false, threads = { { id = "t8" } } }
+            end,
+        })
+        local joined_ids = {}
+        for thread in joined_channel:iter_archived_threads({ kind = "joined_private", page_size = 1 }) do
+            joined_ids[#joined_ids + 1] = thread.id
+        end
+        assert.same({ "t9", "t8" }, joined_ids)
+        assert.is_truthy(joined_endpoints[2]:find("before=t9", 1, true))
+    end)
+
     it("iterates SKU subscriptions", function()
         local sku = SKU.new({ id = "s1" }, {
             get = function(_, endpoint)

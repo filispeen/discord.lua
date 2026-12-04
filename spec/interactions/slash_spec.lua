@@ -146,6 +146,33 @@ describe("SlashCommandContext", function()
         assert.equals(file, calls[2].files[1])
     end)
 
+    it("falls back to interaction.application_id and preserves existing flags when ephemeral is true", function()
+        local calls = {}
+        local client = {
+            rest = {
+                create_interaction_response = function(_self, interaction_id, token, payload)
+                    calls[#calls + 1] = { kind = "create", id = interaction_id, token = token, payload = payload }
+                end,
+                edit_interaction_response = function(_self, application_id, token, payload)
+                    calls[#calls + 1] = { kind = "edit", app_id = application_id, token = token, payload = payload }
+                end,
+            },
+        }
+        local ctx = slash.new({
+            id = "int1",
+            token = "tok1",
+            application_id = "app_from_interaction",
+            data = { name = "cmd", options = {} },
+        }, client)
+
+        ctx:respond("secret", { ephemeral = true, flags = 32768, tts = true })
+        ctx:edit("edited")
+
+        assert.equals(32768 + 64, calls[1].payload.data.flags)
+        assert.is_true(calls[1].payload.data.tts)
+        assert.equals("app_from_interaction", calls[2].app_id)
+    end)
+
     describe("SlashCommandContext:get_arg and :require_arg", function()
         it("get_arg returns the default when the argument is missing", function()
             local interaction = { id = "int1", token = "tok1", data = { name = "cmd", options = {} } }

@@ -63,9 +63,9 @@ function CommandTree:add(command)
     return self
 end
 
-function CommandTree:get(name, guild_id)
+function CommandTree:get(name, guild_id, command_type)
     for _, cmd in ipairs(self.commands) do
-        if cmd.name == name then
+        if cmd.name == name and (command_type == nil or (cmd.type or 1) == command_type) then
             if cmd.guild_ids == nil then
                 return cmd
             end
@@ -100,19 +100,27 @@ function CommandTree:_partition()
     return global_commands, guild_commands
 end
 
--- Compares local fields recursively, deliberately ignoring server-populated
--- remote keys such as id, application_id and version.
-local function commands_equal(local_dict, remote_dict)
+-- Compares local fields recursively, ignoring server-populated top-level keys
+-- such as id, application_id, guild_id, and version while detecting removed
+-- keys inside nested tables (options, localizations, contexts, choices).
+local function commands_equal(local_dict, remote_dict, is_nested)
     if (local_dict.options == nil) ~= (remote_dict.options == nil) then return false end
     if local_dict.options and #local_dict.options ~= #remote_dict.options then return false end
     for key, local_value in pairs(local_dict) do
         local remote_value = remote_dict[key]
         if type(local_value) == "table" then
-            if type(remote_value) ~= "table" or not commands_equal(local_value, remote_value) then
+            if type(remote_value) ~= "table" or not commands_equal(local_value, remote_value, true) then
                 return false
             end
         elseif local_value ~= remote_value then
             return false
+        end
+    end
+    if is_nested then
+        for key in pairs(remote_dict) do
+            if local_dict[key] == nil then
+                return false
+            end
         end
     end
     return true
@@ -276,7 +284,7 @@ function CommandTree:resolve(interaction)
         return nil, {}
     end
 
-    local top = self:get(data.name, interaction.guild_id)
+    local top = self:get(data.name, interaction.guild_id, data.type)
     if not top then
         return nil, {}
     end

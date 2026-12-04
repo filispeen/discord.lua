@@ -39,7 +39,20 @@
 --   SlashCommandContext:reply(message, options) -> Response
 --     Reply to the interaction.
 
+local bitwise = require("../core/bitwise")
+
 local M = {}
+
+local function resolve_application_id(self)
+    return self.application_id or (self.bot and self.bot.application_id)
+end
+
+local function normalize_allowed_mentions(allowed_mentions)
+    if type(allowed_mentions) == "table" and type(allowed_mentions.to_dict) == "function" then
+        return allowed_mentions:to_dict()
+    end
+    return allowed_mentions
+end
 
 -- SlashCommandContext class
 M.SlashCommandContext = {
@@ -82,6 +95,7 @@ function M.new(interaction, client, context_class)
         args = {},
         options = {},
         bot = client,
+        application_id = interaction.application_id,
         interaction_id = interaction.id,
         interaction_token = interaction.token,
     }
@@ -238,14 +252,26 @@ function M.SlashCommandContext:respond(content, opts)
     end
 
     local data = { content = content }
+    if opts.flags ~= nil then
+        data.flags = opts.flags
+    end
     if opts.ephemeral then
-        data.flags = 64
+        data.flags = bitwise.bor(data.flags or 0, 64)
+    end
+    if opts.tts ~= nil then
+        data.tts = opts.tts
     end
     if opts.embeds then
         data.embeds = opts.embeds
     end
     if opts.components then
         data.components = opts.components
+    end
+    if opts.allowed_mentions then
+        data.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
+    end
+    if opts.attachments ~= nil then
+        data.attachments = opts.attachments
     end
 
     local files = opts.files
@@ -279,11 +305,20 @@ function M.SlashCommandContext:edit(content, opts)
     end
 
     local payload = { content = content }
+    if opts.flags ~= nil then
+        payload.flags = opts.flags
+    end
     if opts.embeds then
         payload.embeds = opts.embeds
     end
     if opts.components then
         payload.components = opts.components
+    end
+    if opts.allowed_mentions then
+        payload.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
+    end
+    if opts.attachments ~= nil then
+        payload.attachments = opts.attachments
     end
 
     local files = opts.files
@@ -292,7 +327,7 @@ function M.SlashCommandContext:edit(content, opts)
         payload = Multipart.with_attachments(payload, files)
     end
     return self.bot.rest:edit_interaction_response(
-        self.bot.application_id,
+        resolve_application_id(self),
         self.interaction_token,
         payload,
         files
@@ -311,14 +346,29 @@ local function followup_payload(content, opts)
         payload.content = content
     end
     opts = opts or {}
+    if opts.flags ~= nil then
+        payload.flags = opts.flags
+    end
     if opts.ephemeral then
-        payload.flags = 64
+        payload.flags = bitwise.bor(payload.flags or 0, 64)
+    end
+    if opts.tts ~= nil then
+        payload.tts = opts.tts
     end
     if opts.embeds then
         payload.embeds = opts.embeds
     end
     if opts.components then
         payload.components = opts.components
+    end
+    if opts.allowed_mentions then
+        payload.allowed_mentions = opts.allowed_mentions
+    end
+    if payload.allowed_mentions then
+        payload.allowed_mentions = normalize_allowed_mentions(payload.allowed_mentions)
+    end
+    if opts.attachments ~= nil then
+        payload.attachments = opts.attachments
     end
     local files = opts.files or (type(content) == "table" and content.files)
     if files and #files > 0 then
@@ -330,36 +380,36 @@ end
 
 function M.SlashCommandContext:original_response()
     local Message = require("../models/message")
-    local data = self.bot.rest:get_original_interaction_response(self.bot.application_id, self.interaction_token)
+    local data = self.bot.rest:get_original_interaction_response(resolve_application_id(self), self.interaction_token)
     return Message.new(data, self.bot.http)
 end
 
 function M.SlashCommandContext:delete_original_response()
-    return self.bot.rest:delete_original_interaction_response(self.bot.application_id, self.interaction_token)
+    return self.bot.rest:delete_original_interaction_response(resolve_application_id(self), self.interaction_token)
 end
 
 function M.SlashCommandContext:send_followup(content, opts)
     local Message = require("../models/message")
     local payload, files = followup_payload(content, opts)
-    local data = self.bot.rest:create_followup_message(self.bot.application_id, self.interaction_token, payload, files)
+    local data = self.bot.rest:create_followup_message(resolve_application_id(self), self.interaction_token, payload, files)
     return Message.new(data, self.bot.http)
 end
 
 function M.SlashCommandContext:fetch_followup(message_id)
     local Message = require("../models/message")
-    local data = self.bot.rest:get_followup_message(self.bot.application_id, self.interaction_token, message_id)
+    local data = self.bot.rest:get_followup_message(resolve_application_id(self), self.interaction_token, message_id)
     return Message.new(data, self.bot.http)
 end
 
 function M.SlashCommandContext:edit_followup(message_id, content, opts)
     local Message = require("../models/message")
     local payload, files = followup_payload(content, opts)
-    local data = self.bot.rest:edit_followup_message(self.bot.application_id, self.interaction_token, message_id, payload, files)
+    local data = self.bot.rest:edit_followup_message(resolve_application_id(self), self.interaction_token, message_id, payload, files)
     return Message.new(data, self.bot.http)
 end
 
 function M.SlashCommandContext:delete_followup(message_id)
-    return self.bot.rest:delete_followup_message(self.bot.application_id, self.interaction_token, message_id)
+    return self.bot.rest:delete_followup_message(resolve_application_id(self), self.interaction_token, message_id)
 end
 
 return M

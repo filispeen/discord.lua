@@ -108,7 +108,13 @@ function AutoModAction.new(action_type, metadata)
 end
 
 function AutoModAction:to_dict()
-    return { type = self.type, metadata = self.metadata:to_dict() }
+    local dict = { type = self.type }
+    local metadata = self.metadata and self.metadata:to_dict() or nil
+    -- Omit empty metadata so Lua JSON encoders do not serialize {} as [].
+    if metadata and next(metadata) ~= nil then
+        dict.metadata = metadata
+    end
+    return dict
 end
 
 function AutoModAction.from_dict(data)
@@ -124,6 +130,7 @@ function AutoModTriggerMetadata.new(opts)
     self.presets = opts.presets
     self.allow_list = opts.allow_list
     self.mention_total_limit = opts.mention_total_limit
+    self.mention_raid_protection_enabled = opts.mention_raid_protection_enabled
     return self
 end
 
@@ -144,6 +151,9 @@ function AutoModTriggerMetadata:to_dict()
     if self.mention_total_limit ~= nil then
         dict.mention_total_limit = self.mention_total_limit
     end
+    if self.mention_raid_protection_enabled ~= nil then
+        dict.mention_raid_protection_enabled = self.mention_raid_protection_enabled
+    end
     return dict
 end
 
@@ -155,6 +165,7 @@ function AutoModTriggerMetadata.from_dict(data)
         presets = data.presets,
         allow_list = data.allow_list,
         mention_total_limit = data.mention_total_limit,
+        mention_raid_protection_enabled = data.mention_raid_protection_enabled,
     })
 end
 

@@ -83,9 +83,9 @@ describe("AutoModAction", function()
         assert.equals(60, dict.metadata.duration_seconds)
     end)
 
-    it("defaults metadata when none is given", function()
+    it("omits empty metadata when none is given", function()
         local action = AutoModAction.new(1)
-        assert.same({}, action:to_dict().metadata)
+        assert.is_nil(action:to_dict().metadata)
     end)
 
     it("round trips through from_dict", function()
@@ -106,9 +106,15 @@ describe("AutoModTriggerMetadata", function()
     end)
 
     it("round trips through from_dict", function()
-        local metadata = AutoModTriggerMetadata.from_dict({ mention_total_limit = 5, presets = { 1, 2 } })
+        local metadata = AutoModTriggerMetadata.from_dict({
+            mention_total_limit = 5,
+            mention_raid_protection_enabled = true,
+            presets = { 1, 2 },
+        })
         assert.equals(5, metadata.mention_total_limit)
+        assert.is_true(metadata.mention_raid_protection_enabled)
         assert.same({ 1, 2 }, metadata.presets)
+        assert.is_true(metadata:to_dict().mention_raid_protection_enabled)
     end)
 end)
 

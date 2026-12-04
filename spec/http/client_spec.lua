@@ -112,7 +112,99 @@ describe("HTTP Client interaction callbacks", function()
         assert.equals("POST", received.method)
         assert.equals("https://discord.com/api/v10/applications/app-id/commands", received.url)
         assert.equals("Bot bot-token", header_map["Authorization"])
-        assert.equals("discord.lua", header_map["User-Agent"])
+        assert.equals("DiscordBot (https://github.com/filispeen/discord.lua, 1.0)", header_map["User-Agent"])
         assert.equals("application/json", header_map["Content-Type"])
+    end)
+
+    it("omits Content-Type on bodyless GET requests and URL-encodes X-Audit-Log-Reason", function()
+        local previous_http = package.loaded["coro-http"]
+        local received = nil
+        package.loaded["coro-http"] = {
+            request = function(method, url, headers, body)
+                received = { method = method, url = url, headers = headers, body = body }
+                return { code = 200 }, "{}"
+            end,
+        }
+
+        local client = Client.new("bot-token")
+        client:delete("/channels/1/messages/2", { reason = "100% спам / test" })
+
+        package.loaded["coro-http"] = previous_http
+
+        local header_map = {}
+        for _, header in ipairs(received.headers) do
+            header_map[header[1]] = header[2]
+        end
+        assert.is_nil(header_map["Content-Type"])
+        assert.equals("100%25%20%D1%81%D0%BF%D0%B0%D0%BC%20%2F%20test", header_map["X-Audit-Log-Reason"])
+    end)
+
+    it("treats webhook_token as a major parameter in rate-limit bucket keys", function()
+        local previous_http = package.loaded["coro-http"]
+        package.loaded["coro-http"] = { request = function() return { code = 200 }, "{}" end }
+        local keys = {}
+        local limiter = {
+            is_rate_limited = function() return false end,
+            update_bucket = function(_, key) keys[#keys + 1] = key end,
+            update_global = function() end,
+        }
+        local client = Client.new("token", limiter)
+        client:post("/webhooks/100/tokenA", { content = "a" })
+        client:post("/webhooks/100/tokenB", { content = "b" })
+        client:patch("/webhooks/100/tokenA/messages/1", { content = "c" })
+        client:patch("/webhooks/100/tokenA/messages/2", { content = "d" })
+        package.loaded["coro-http"] = previous_http
+        assert.not_equals(keys[1], keys[2])
+        assert.equals(keys[3], keys[4])
+    end)
+
+    it("retries 5xx responses with exponential backoff and does not retry 4xx", function()
+        local previous_http = package.loaded["coro-http"]
+        local calls = 0
+        local sleeps = {}
+        package.loaded["coro-http"] = {
+            request = function()
+                calls = calls + 1
+                if calls < 3 then
+                    return { code = 502 }, "Bad Gateway"
+                end
+                return { code = 200 }, '{"ok":true}'
+            end,
+        }
+        local client = Client.new("token")
+        client._sleep = function(sec) sleeps[#sleeps + 1] = sec end
+        local res = client:get("/users/@me")
+        assert.equals(3, calls)
+        assert.same({ 1, 2 }, sleeps)
+        assert.is_true(res.ok)
+
+        calls = 0
+        package.loaded["coro-http"] = {
+            request = function()
+                calls = calls + 1
+                return { code = 400 }, '{"message":"Invalid Form Body"}'
+            end,
+        }
+        assert.has_error(function()
+            client:get("/users/@me")
+        end)
+        assert.equals(1, calls)
+        package.loaded["coro-http"] = previous_http
+    end)
+
+    it("supports with_response query parameter on interaction callbacks", function()
+        local previous_http = package.loaded["coro-http"]
+        local received_url
+        package.loaded["coro-http"] = {
+            request = function(_, url)
+                received_url = url
+                return { code = 200 }, '{"interaction":{"id":"i1"}}'
+            end,
+        }
+        local client = Client.new("token")
+        local res = client:post_interaction_callback("i1", "tok", { type = 4, data = { content = "hi" } }, nil, { with_response = true })
+        package.loaded["coro-http"] = previous_http
+        assert.equals("https://discord.com/api/v10/interactions/i1/tok/callback?with_response=true", received_url)
+        assert.equals("i1", res.interaction.id)
     end)
 end)

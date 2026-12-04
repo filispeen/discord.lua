@@ -230,19 +230,24 @@ describe("Channel", function()
             assert.equals("abc123", invite.code)
         end)
 
-        it("includes target_users_file in the payload when given", function()
+        it("uploads target_users_file as a multipart CSV file part when http.request is available", function()
             local calls = {}
             local http = {
-                post = function(_self, endpoint, payload)
-                    table.insert(calls, payload)
+                request = function(_self, method, endpoint, opts)
+                    table.insert(calls, { method = method, endpoint = endpoint, opts = opts })
                     return { code = "abc123" }
                 end,
             }
             local channel = Channel.new({ id = "channel1", type = 1 }, nil, http)
 
-            channel:create_invite({ target_users_file = "111\n222" })
+            channel:create_invite({ max_age = 60, target_users_file = "111\n222" })
 
-            assert.equals("111\n222", calls[1].target_users_file)
+            assert.equals("POST", calls[1].method)
+            assert.equals("/channels/channel1/invites", calls[1].endpoint)
+            assert.equals(60, calls[1].opts.body.max_age)
+            assert.is_nil(calls[1].opts.body.target_users_file)
+            assert.equals("target_users_file", calls[1].opts.files[1].name)
+            assert.equals("111\n222", calls[1].opts.files[1].data)
         end)
 
         it("omits target_users_file from the payload when not given", function()

@@ -93,7 +93,7 @@ function BridgeContext:reply(content, opts)
     return self:respond(content, opts)
 end
 
-function BridgeContext:defer()
+function BridgeContext:defer(opts)
     if not self.is_app then
         return nil
     end
@@ -101,11 +101,22 @@ function BridgeContext:defer()
         error("BridgeContext has no rest client attached, cannot defer", 0)
     end
 
+    opts = opts or {}
+    local bitwise = require("../../core/bitwise")
+    local flags = opts.flags
+    if opts.ephemeral then
+        flags = bitwise.bor(flags or 0, 64)
+    end
+    local payload = { type = 5 }
+    if flags ~= nil then
+        payload.data = { flags = flags }
+    end
+
     self._responded = true
     return self.bot.rest:create_interaction_response(
         self._source.interaction_id,
         self._source.interaction_token,
-        { type = 5 }
+        payload
     )
 end
 
@@ -115,25 +126,53 @@ function BridgeContext:_followup_send(content, opts)
             error("BridgeContext has no rest client attached, cannot send a followup", 0)
         end
 
-        local payload = type(content) == "table" and content or { content = content }
-        if opts and opts.ephemeral then
-            payload.flags = 64
+        opts = opts or {}
+        local bitwise = require("../../core/bitwise")
+        local payload = {}
+        if type(content) == "table" then
+            for key, value in pairs(content) do
+                if key ~= "files" then
+                    payload[key] = value
+                end
+            end
+        else
+            payload.content = content
         end
-        if opts and opts.embeds then
+        if opts.flags ~= nil then
+            payload.flags = opts.flags
+        end
+        if opts.ephemeral then
+            payload.flags = bitwise.bor(payload.flags or 0, 64)
+        end
+        if opts.embeds then
             payload.embeds = opts.embeds
         end
-        if opts and opts.components then
+        if opts.components then
             payload.components = opts.components
         end
+        if opts.allowed_mentions then
+            payload.allowed_mentions = type(opts.allowed_mentions) == "table"
+                and type(opts.allowed_mentions.to_dict) == "function"
+                and opts.allowed_mentions:to_dict()
+                or opts.allowed_mentions
+        end
 
+        local files = opts.files or (type(content) == "table" and content.files)
+        if files and #files > 0 then
+            local Multipart = require("../../http/multipart")
+            payload = Multipart.with_attachments(payload, files)
+        end
+
+        local application_id = self._source.application_id or self.bot.application_id
         return self.bot.rest:create_followup_message(
-            self.bot.application_id,
+            application_id,
             self._source.interaction_token,
-            payload
+            payload,
+            files
         )
     end
 
-    return self._source:reply(content)
+    return self._source:reply(content, opts)
 end
 
 return BridgeContext

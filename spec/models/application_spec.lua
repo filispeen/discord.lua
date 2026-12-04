@@ -78,6 +78,49 @@ describe("onboarding and monetization models", function()
         assert.is_true(updated.enabled)
     end)
 
+    it("serializes prompt option emoji fields flat and fills required PUT fields on Onboarding:edit", function()
+        local calls = {}
+        local http = {
+            put = function(_, endpoint, payload)
+                calls[#calls + 1] = { endpoint = endpoint, payload = payload }
+                return payload
+            end,
+        }
+        local guild = Guild.new({ id = "g1", name = "Guild" }, http)
+        local flow = Onboarding.Onboarding.new({
+            guild_id = "g1",
+            enabled = true,
+            mode = 0,
+            default_channel_ids = { "c1" },
+            prompts = {
+                {
+                    id = "p1",
+                    type = 0,
+                    title = "Pick",
+                    options = {
+                        {
+                            id = "o1",
+                            title = "Fire",
+                            emoji = { id = "e1", name = "fire", animated = true },
+                        },
+                    },
+                },
+            },
+        }, guild)
+
+        flow:edit({ enabled = false })
+
+        local payload = calls[1].payload
+        assert.is_false(payload.enabled)
+        assert.equals(0, payload.mode)
+        assert.same({ "c1" }, payload.default_channel_ids)
+        local opt = payload.prompts[1].options[1]
+        assert.is_nil(opt.emoji)
+        assert.equals("e1", opt.emoji_id)
+        assert.equals("fire", opt.emoji_name)
+        assert.is_true(opt.emoji_animated)
+    end)
+
     it("consumes an entitlement and lists SKU subscriptions", function()
         local calls = {}
         local http = {

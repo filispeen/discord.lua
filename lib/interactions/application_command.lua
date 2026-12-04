@@ -82,16 +82,23 @@ function ApplicationCommand:set_autocomplete(option_name, callback)
 end
 
 function ApplicationCommand:to_dict()
-    local dict = { name = self.name, description = self.description, type = self.type }
-    if self.type == ApplicationCommand.TYPE_CHAT_INPUT and self.options and #self.options > 0 then
-        dict.options = {}
-        for index, option in ipairs(self.options) do
-            dict.options[index] = option_to_dict(option)
-            if self.autocomplete_callbacks[option.name] then dict.options[index].autocomplete = true end
+    local is_chat_input = (self.type or ApplicationCommand.TYPE_CHAT_INPUT) == ApplicationCommand.TYPE_CHAT_INPUT
+    local dict = { name = self.name, type = self.type }
+    if is_chat_input then
+        dict.description = self.description
+        if self.options and #self.options > 0 then
+            dict.options = {}
+            for index, option in ipairs(self.options) do
+                dict.options[index] = option_to_dict(option)
+                if self.autocomplete_callbacks[option.name] then dict.options[index].autocomplete = true end
+            end
+        end
+        if self.description_localizations ~= nil then
+            dict.description_localizations = self.description_localizations
         end
     end
     for _, field in ipairs({
-        "name_localizations", "description_localizations", "integration_types", "contexts",
+        "name_localizations", "integration_types", "contexts",
         "nsfw", "handler",
     }) do
         if self[field] ~= nil then dict[field] = self[field] end

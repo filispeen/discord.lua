@@ -304,6 +304,20 @@ describe("Shard", function()
         assert.equals("game", decoded.d.presence.activities[1].name)
     end)
 
+    it("maps offline initial status to invisible and clears resume_gateway_url on non-resumable invalid session", function()
+        local client = MockHTTPClient.new("test_token")
+        client._initial_status = "offline"
+        local shard = Shard.new(client, 0, 3)
+        local sent
+        shard.ws = { send = function(_, payload) sent = payload end }
+        shard._state.resume_gateway_url = "wss://resume.example"
+        shard:dispatch({ op = 9, d = false })
+        timer_callbacks[#timer_callbacks]()
+        local decoded = require("./core/json_compat").decode(sent)
+        assert.equals("invisible", decoded.d.presence.status)
+        assert.is_nil(shard._state.resume_gateway_url)
+    end)
+
     it("should assign self.ws on connect so send/close are not silent no-ops", function()
         -- Regression test: connect() previously only bound listeners to a local
         -- ws variable and never assigned self.ws, so Shard:send and Shard:close

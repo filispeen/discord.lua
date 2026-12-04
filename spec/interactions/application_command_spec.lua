@@ -54,4 +54,16 @@ describe("ApplicationCommand", function()
         local dict = cmd:to_dict()
         assert.is_nil(dict.options[1].autocomplete)
     end)
+
+    it("omits description for USER and MESSAGE context menu commands", function()
+        local user_cmd = ApplicationCommand.new("User Info", "Should not be serialized")
+        user_cmd.type = ApplicationCommand.TYPE_USER
+        user_cmd.description_localizations = { uk = "Опис" }
+
+        local dict = user_cmd:to_dict()
+        assert.equals("User Info", dict.name)
+        assert.equals(ApplicationCommand.TYPE_USER, dict.type)
+        assert.is_nil(dict.description)
+        assert.is_nil(dict.description_localizations)
+    end)
 end)

@@ -65,13 +65,14 @@ describe("Sticker", function()
         assert.is_false(sticker:is_premium())
     end)
 
-    it("get_url returns sticker URL", function()
-        local sticker = Sticker.new({
-            id = "123",
-            name = "Test",
-        })
+    it("get_url returns sticker URL matching format_type", function()
+        local png = Sticker.new({ id = "123", name = "Test", format_type = 1 })
+        local lottie = Sticker.new({ id = "124", name = "Lottie", format_type = 3 })
+        local gif = Sticker.new({ id = "125", name = "Animated", format_type = 4 })
 
-        assert.equals("https://cdn.discordapp.com/stickers/123.png", sticker:get_url())
+        assert.equals("https://cdn.discordapp.com/stickers/123.png", png:get_url())
+        assert.equals("https://cdn.discordapp.com/stickers/124.json", lottie:get_url())
+        assert.equals("https://cdn.discordapp.com/stickers/125.gif", gif:get_url())
     end)
 
     it("get_pack_url returns pack URL", function()

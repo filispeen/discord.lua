@@ -6,37 +6,32 @@
 --     Creates a new HTTP client.
 --     token: string - Discord bot token
 --     ratelimiter: table - rate limiter manager (from ratelimiter.lua)
---     Returns: client_table with :request, :get, :post, :put, :delete methods
+--     Returns: client_table with :request, :get, :post, :put, :patch, :delete methods
 --
 --   Client:request(method, endpoint, options) -> response
 --     Makes an HTTP request to Discord API.
---     method: "GET" | "POST" | "PUT" | "DELETE"
+--     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 --     endpoint: string - API endpoint (e.g., "/users/@me")
---     options: table - optional headers, body, etc.
+--     options: table - optional headers, body, files, form_fields, reason, auth
 --     Returns: response table or throws HTTPException
 --
 --   Client:get(endpoint, options) -> response
---     GET request wrapper.
---
 --   Client:post(endpoint, body, options) -> response
---     POST request wrapper.
---
 --   Client:put(endpoint, body, options) -> response
---     PUT request wrapper.
---
---   Client:delete(endpoint) -> response
---     DELETE request wrapper.
---
---   Client:parse_json(response) -> table
---     Parses JSON response. Throws HTTPException on error.
---
---   Client:throw_error(status, data) -> exception
---     Creates appropriate error based on status code.
+--   Client:patch(endpoint, body, options) -> response
+--   Client:delete(endpoint, options) -> response
+--   Client:post_multipart(endpoint, payload, files, options) -> response
+--   Client:patch_multipart(endpoint, payload, files, options) -> response
+--   Client:put_multipart(endpoint, payload, files, options) -> response
+--   Client:post_interaction_callback(interaction_id, interaction_token, payload, files, options) -> response
 
 local class = require("../core/class")
 local errors = require("../core/errors")
 local json = require("../core/json_compat")
 local uv = require("../core/luv_compat")
+
+local DEFAULT_USER_AGENT = "DiscordBot (https://github.com/filispeen/discord.lua, 1.0)"
+local MAX_RETRIES = 3
 
 -- HTTP client class
 local Client = class("Client")
@@ -53,12 +48,24 @@ local function normalized_headers(response_headers)
     return headers
 end
 
+-- Discord rate limits are scoped per route plus major parameters:
+-- channel_id, guild_id, webhook_id, and webhook_token.
 local function bucket_key(method, endpoint)
     local path = endpoint:match("^([^?]*)") or endpoint
     local majors = {}
     local route = path
+    route = route:gsub("/webhooks/([^/]+)/([^/]+)", function(id, token)
+        majors[#majors + 1] = id
+        local id_tag = ":major" .. #majors
+        majors[#majors + 1] = token
+        local token_tag = ":major" .. #majors
+        return "/webhooks/" .. id_tag .. "/" .. token_tag
+    end)
     for _, kind in ipairs({ "channels", "guilds", "webhooks" }) do
         route = route:gsub("/" .. kind .. "/([^/]+)", function(id)
+            if id:match("^:major%d+$") then
+                return "/" .. kind .. "/" .. id
+            end
             majors[#majors + 1] = id
             return "/" .. kind .. "/:major" .. #majors
         end)
@@ -73,6 +80,12 @@ end
 local function encode_component(value, path)
     local safe = path and "[^%w%-%._~%%:@]" or "[^%w%-%._~%%]"
     return (tostring(value):gsub(safe, function(char)
+        return string.format("%%%02X", string.byte(char))
+    end))
+end
+
+local function encode_header_value(value)
+    return (tostring(value):gsub("[^%w%-%._~]", function(char)
         return string.format("%%%02X", string.byte(char))
     end))
 end
@@ -126,9 +139,9 @@ function Client.new(token, ratelimiter)
         base_url = "https://discord.com/api/v10",
         headers = {
             ["Authorization"] = "Bot " .. token,
-            ["Content-Type"] = "application/json",
-            ["User-Agent"] = "discord.lua",
+            ["User-Agent"] = DEFAULT_USER_AGENT,
         },
+        _sleep = sleep,
     }
     setmetatable(self, {
         __index = Client
@@ -170,6 +183,10 @@ function Client:request(method, endpoint, options)
         headers[k] = v
     end
 
+    if options and options.auth == false then
+        headers["Authorization"] = nil
+    end
+
     -- Add custom headers
     if options and options.headers then
         for k, v in pairs(options.headers) do
@@ -177,19 +194,27 @@ function Client:request(method, endpoint, options)
         end
     end
 
+    -- Discord requires X-Audit-Log-Reason to be URL-encoded UTF-8.
     if options and options.reason then
-        headers["X-Audit-Log-Reason"] = options.reason
+        headers["X-Audit-Log-Reason"] = encode_header_value(options.reason)
     end
 
-    -- Add body if provided
+    -- Add body if provided; avoid sending Content-Type on bodyless requests.
     local request_body = nil
-    if options and options.files then
+    if options and options.form_fields ~= nil then
+        local Multipart = require("./multipart")
+        request_body, headers["Content-Type"] = Multipart.build_form(
+            options.form_fields,
+            options.files,
+            options.body
+        )
+    elseif options and options.files then
         local Multipart = require("./multipart")
         request_body, headers["Content-Type"] = Multipart.build(options.body or {}, options.files)
-    elseif options and options.body then
+    elseif options and options.body ~= nil then
         if type(options.body) == "table" then
             request_body = json.encode(options.body)
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = headers["Content-Type"] or "application/json"
         else
             request_body = tostring(options.body)
         end
@@ -207,7 +232,9 @@ function Client:request(method, endpoint, options)
 
     local rate_key = bucket_key(method, endpoint)
     local http = require_dependency("coro-http")
-    local attempts = 0
+    local sleep_fn = self._sleep or sleep
+    local rate_limit_attempts = 0
+    local retry_attempts = 0
     while true do
         if self.ratelimiter and self.ratelimiter.is_rate_limited then
             while true do
@@ -216,40 +243,69 @@ function Client:request(method, endpoint, options)
                     self.ratelimiter.get_global_retry_after and self.ratelimiter:get_global_retry_after() or 0
                 )
                 if wait > 0 then
-                    sleep(wait)
+                    sleep_fn(wait)
                 else
                     local ok_bucket = (not self.ratelimiter.consume) or (self.ratelimiter:consume(rate_key) ~= false)
                     local ok_global = (not self.ratelimiter.consume_global) or (self.ratelimiter:consume_global() ~= false)
                     if ok_bucket and ok_global then
                         break
                     end
-                    sleep(0.05)
+                    sleep_fn(0.05)
                 end
             end
         end
+
         local ok, res, response_body = pcall(http.request, method, url, header_list, request_body)
-        if not ok then error("Request failed: " .. tostring(res), 0) end
-        local response_headers = normalized_headers(res)
-        if self.ratelimiter then
-            if self.ratelimiter.update_bucket then self.ratelimiter:update_bucket(rate_key, response_headers) end
-            if self.ratelimiter.update_global then self.ratelimiter:update_global(response_headers) end
-        end
-        if res.code == 429 then
-            local _, data = pcall(json.decode, response_body or "")
-            data = type(data) == "table" and data or {}
-            local retry_after = tonumber(data.retry_after or response_headers["retry-after"] or 0)
-            if data.global and self.ratelimiter and self.ratelimiter.set_global_remaining then
-                self.ratelimiter:set_global_remaining(0, nil, retry_after)
+        if not ok then
+            retry_attempts = retry_attempts + 1
+            if retry_attempts <= MAX_RETRIES then
+                sleep_fn(2 ^ (retry_attempts - 1))
+            else
+                error(errors.HTTPException.new("Request failed: " .. tostring(res), 0), 0)
             end
-            attempts = attempts + 1
-            if attempts <= 3 then sleep(retry_after) else error(errors.RateLimited.new("Rate limited by Discord", retry_after), 0) end
         else
-            if res.code >= 400 then
+            local response_headers = normalized_headers(res)
+            if self.ratelimiter then
+                if self.ratelimiter.update_bucket then self.ratelimiter:update_bucket(rate_key, response_headers) end
+                if self.ratelimiter.update_global then self.ratelimiter:update_global(response_headers) end
+            end
+
+            if res.code == 429 then
+                local _, data = pcall(json.decode, response_body or "")
+                data = type(data) == "table" and data or {}
+                local retry_after = tonumber(data.retry_after or response_headers["retry-after"] or 0) or 0
+                local is_global = data.global == true
+                    or tostring(response_headers["x-ratelimit-global"]):lower() == "true"
+                    or tostring(response_headers["x-ratelimit-scope"]):lower() == "global"
+                if is_global and self.ratelimiter and self.ratelimiter.set_global_remaining then
+                    self.ratelimiter:set_global_remaining(0, nil, retry_after)
+                elseif not is_global and retry_after > 0 and self.ratelimiter and self.ratelimiter.set_bucket_backoff then
+                    self.ratelimiter:set_bucket_backoff(rate_key, retry_after)
+                end
+                rate_limit_attempts = rate_limit_attempts + 1
+                if rate_limit_attempts <= MAX_RETRIES then
+                    sleep_fn(retry_after)
+                else
+                    error(errors.RateLimited.new("Rate limited by Discord", retry_after), 0)
+                end
+            elseif res.code >= 500 then
+                retry_attempts = retry_attempts + 1
+                if retry_attempts <= MAX_RETRIES then
+                    sleep_fn(2 ^ (retry_attempts - 1))
+                else
+                    local _, data = pcall(json.decode, response_body or "")
+                    return self:throw_error(res.code, type(data) == "table" and data or response_body)
+                end
+            elseif res.code >= 400 then
                 local _, data = pcall(json.decode, response_body or "")
                 return self:throw_error(res.code, type(data) == "table" and data or response_body)
+            else
+                if res.code == 204 or response_body == nil or response_body == "" then
+                    return ""
+                end
+                local success, result = pcall(json.decode, response_body)
+                return success and result or response_body
             end
-            local success, result = pcall(json.decode, response_body or "")
-            return success and result or response_body
         end
     end
 end
@@ -266,50 +322,22 @@ function Client:post(endpoint, body, options)
     return self:request("POST", endpoint, options)
 end
 
--- Sends an initial interaction response.  Discord authenticates this endpoint
--- with the interaction token embedded in its URL, so it must not go through
--- :request(), which deliberately adds the bot Authorization header used by
--- ordinary Discord REST endpoints.
-function Client:post_interaction_callback(interaction_id, interaction_token, payload, files)
+-- Sends an initial interaction response. Discord authenticates this endpoint
+-- with the interaction token embedded in its URL, so auth = false omits the
+-- bot Authorization header while retaining User-Agent, encoding, and retries.
+function Client:post_interaction_callback(interaction_id, interaction_token, payload, files, options)
     local endpoint = "/interactions/" .. interaction_id .. "/" .. interaction_token .. "/callback"
-    local headers = {
-        ["Content-Type"] = "application/json",
-        ["User-Agent"] = self.headers["User-Agent"],
+    if options and options.with_response then
+        endpoint = endpoint .. "?with_response=true"
+    end
+    local req_opts = {
+        auth = false,
+        body = payload or {},
     }
-
-    local request_body
     if files and #files > 0 then
-        local Multipart = require("./multipart")
-        request_body, headers["Content-Type"] = Multipart.build(payload or {}, files)
-    else
-        request_body = json.encode(payload or {})
+        req_opts.files = files
     end
-
-    local header_list = {}
-    for key, value in pairs(headers) do
-        header_list[#header_list + 1] = { key, value }
-    end
-
-    local http = require_dependency("coro-http")
-    local ok, res, response_body = pcall(
-        http.request,
-        "POST",
-        self.base_url .. endpoint,
-        header_list,
-        request_body
-    )
-    if not ok then
-        error("Interaction callback request failed: " .. tostring(res), 0)
-    end
-
-    local status = res.code
-    if status >= 400 then
-        local _, data = pcall(json.decode, response_body or "")
-        return self:throw_error(status, type(data) == "table" and data or response_body)
-    end
-
-    local success, parsed = pcall(json.decode, response_body)
-    return success and parsed or response_body
+    return self:request("POST", endpoint, req_opts)
 end
 
 -- PUT wrapper
@@ -340,6 +368,13 @@ function Client:patch_multipart(endpoint, payload, files, options)
     return self:request("PATCH", endpoint, options)
 end
 
+function Client:put_multipart(endpoint, payload, files, options)
+    options = options or {}
+    options.body = payload
+    options.files = files
+    return self:request("PUT", endpoint, options)
+end
+
 -- DELETE wrapper
 function Client:delete(endpoint, options)
     return self:request("DELETE", endpoint, options)
@@ -349,7 +384,8 @@ end
 function Client:check_rate_limit(endpoint)
     if self.ratelimiter and self.ratelimiter:is_rate_limited(endpoint) then
         local retry_after = self.ratelimiter:get_retry_after(endpoint)
-        sleep(retry_after)
+        local sleep_fn = self._sleep or sleep
+        sleep_fn(retry_after)
         return true
     end
     return false

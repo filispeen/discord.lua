@@ -83,6 +83,9 @@ function Webhook:edit(opts)
     if opts.avatar ~= nil then
         payload.avatar = opts.avatar
     end
+    if opts.channel_id ~= nil then
+        payload.channel_id = opts.channel_id
+    end
     local Route = require("../http/route")
     local data = Route.new(self.http):edit_webhook(self.id, payload, opts.reason)
     for key, value in pairs(data or {}) do
@@ -99,6 +102,12 @@ function Webhook:delete(reason)
     return Route.new(self.http):delete_webhook(self.id, reason)
 end
 
+local WEBHOOK_QUERY_KEYS = {
+    wait = true,
+    thread_id = true,
+    with_components = true,
+}
+
 function Webhook:send(content, opts)
     if not self.token then
         error("Webhook token not available", 0)
@@ -108,9 +117,12 @@ function Webhook:send(content, opts)
     end
     opts = opts or {}
     local payload = {}
+    local query_params = {}
     if type(content) == "table" then
         for key, value in pairs(content) do
-            if key ~= "files" then
+            if WEBHOOK_QUERY_KEYS[key] then
+                query_params[key] = value
+            elseif key ~= "files" then
                 payload[key] = value
             end
         end
@@ -118,12 +130,35 @@ function Webhook:send(content, opts)
         payload.content = content
     end
     for key, value in pairs(opts) do
-        if key ~= "files" then
+        if WEBHOOK_QUERY_KEYS[key] then
+            query_params[key] = value
+        elseif key ~= "files" then
             payload[key] = value
         end
     end
+    if type(payload.allowed_mentions) == "table" and type(payload.allowed_mentions.to_dict) == "function" then
+        payload.allowed_mentions = payload.allowed_mentions:to_dict()
+    end
+
+    local query_keys = {}
+    for key, value in pairs(query_params) do
+        if value ~= nil then
+            query_keys[#query_keys + 1] = key
+        end
+    end
+    table.sort(query_keys)
+    local query_parts = {}
+    for _, key in ipairs(query_keys) do
+        local value = query_params[key]
+        if type(value) == "boolean" then
+            value = value and "true" or "false"
+        end
+        query_parts[#query_parts + 1] = key .. "=" .. tostring(value)
+    end
+    local query = #query_parts > 0 and ("?" .. table.concat(query_parts, "&")) or ""
+
     local files = opts.files or (type(content) == "table" and content.files)
-    local endpoint = "/webhooks/" .. self.id .. "/" .. self.token
+    local endpoint = "/webhooks/" .. self.id .. "/" .. self.token .. query
     if files and #files > 0 then
         local Multipart = require("../http/multipart")
         return self.http:post_multipart(endpoint, Multipart.with_attachments(payload, files), files)

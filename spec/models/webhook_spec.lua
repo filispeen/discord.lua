@@ -99,4 +99,28 @@ describe("Webhook", function()
         assert.equals("note.txt", call.payload.attachments[1].filename)
         assert.equals("message1", result.id)
     end)
+
+    it("moves wait, thread_id, and with_components to URL query parameters", function()
+        local call
+        local http = {
+            post = function(_self, endpoint, payload)
+                call = { endpoint = endpoint, payload = payload }
+                return { id = "m1" }
+            end,
+        }
+        local webhook = Webhook.new({ id = "123", channel_id = "456", token = "test_token" }, http)
+        webhook:send("hello", {
+            wait = true,
+            thread_id = "t1",
+            with_components = true,
+        })
+
+        assert.is_truthy(call.endpoint:find("^/webhooks/123/test_token%?"))
+        assert.is_truthy(call.endpoint:find("wait=true", 1, true))
+        assert.is_truthy(call.endpoint:find("thread_id=t1", 1, true))
+        assert.is_truthy(call.endpoint:find("with_components=true", 1, true))
+        assert.is_nil(call.payload.wait)
+        assert.is_nil(call.payload.thread_id)
+        assert.is_nil(call.payload.with_components)
+    end)
 end)

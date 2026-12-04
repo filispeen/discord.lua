@@ -78,20 +78,40 @@ function ComponentContext.new(interaction, client)
     return self
 end
 
+local function resolve_application_id(self)
+    return self.application_id or (self.bot and self.bot.application_id)
+end
+
+local function normalize_allowed_mentions(allowed_mentions)
+    if type(allowed_mentions) == "table" and type(allowed_mentions.to_dict) == "function" then
+        return allowed_mentions:to_dict()
+    end
+    return allowed_mentions
+end
+
 local function build_message_data(content, opts)
     opts = opts or {}
     local data = { content = content }
-    if opts.flags then
+    if opts.flags ~= nil then
         data.flags = opts.flags
     end
     if opts.ephemeral then
         data.flags = bitwise.bor(data.flags or 0, 64)
+    end
+    if opts.tts ~= nil then
+        data.tts = opts.tts
     end
     if opts.embeds then
         data.embeds = opts.embeds
     end
     if opts.components then
         data.components = opts.components
+    end
+    if opts.allowed_mentions then
+        data.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
+    end
+    if opts.attachments ~= nil then
+        data.attachments = opts.attachments
     end
     if opts.files and #opts.files > 0 then
         local Multipart = require("../http/multipart")
@@ -148,8 +168,12 @@ function ComponentContext:defer(opts)
     local data
     if opts.with_message then
         response_type = 5 -- DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE
+        local flags = opts.flags
         if opts.ephemeral then
-            data = { flags = 64 }
+            flags = bitwise.bor(flags or 0, 64)
+        end
+        if flags ~= nil then
+            data = { flags = flags }
         end
     end
 
@@ -167,7 +191,7 @@ function ComponentContext:edit(content, opts)
     opts = opts or {}
     local payload = build_message_data(content, opts)
     return self.bot.rest:edit_interaction_response(
-        self.bot.application_id,
+        resolve_application_id(self),
         self.interaction_token,
         payload,
         opts.files
@@ -181,7 +205,7 @@ function ComponentContext:send_followup(content, opts)
     opts = opts or {}
     local payload = build_message_data(content, opts)
     return self.bot.rest:create_followup_message(
-        self.bot.application_id,
+        resolve_application_id(self),
         self.interaction_token,
         payload,
         opts.files

@@ -127,5 +127,57 @@ describe("ratelimiter", function()
             assert.equals(10, manager.global_limit)
             assert.equals(1.2, manager.global_time_remaining)
         end)
+
+        it("does not pause the global limiter on per-route Retry-After headers", function()
+            local manager = ratelimiter.Manager.new()
+            manager:update_global({
+                ["x-ratelimit-scope"] = "user",
+                ["retry-after"] = "5",
+            })
+
+            assert.equals(50, manager.global_remaining)
+            assert.is_false(manager:is_global_rate_limited())
+        end)
+
+        it("pauses the global limiter when x-ratelimit-global is true", function()
+            local manager = ratelimiter.Manager.new()
+            manager:update_global({
+                ["x-ratelimit-global"] = "true",
+                ["retry-after"] = "2.5",
+            })
+
+            assert.equals(0, manager.global_remaining)
+            assert.is_true(manager:is_global_rate_limited())
+        end)
+
+        it("scopes X-RateLimit-Bucket hashes per major parameter so channels do not collide", function()
+            local manager = ratelimiter.Manager.new()
+            manager:update_bucket("POST:/channels/111/messages", {
+                ["x-ratelimit-bucket"] = "shared-route-hash",
+                ["x-ratelimit-remaining"] = "0",
+                ["x-ratelimit-limit"] = "5",
+                ["x-ratelimit-reset-after"] = "10",
+            })
+            manager:update_bucket("POST:/channels/222/messages", {
+                ["x-ratelimit-bucket"] = "shared-route-hash",
+                ["x-ratelimit-remaining"] = "4",
+                ["x-ratelimit-limit"] = "5",
+                ["x-ratelimit-reset-after"] = "10",
+            })
+
+            assert.is_true(manager:is_rate_limited("POST:/channels/111/messages"))
+            assert.is_false(manager:is_rate_limited("POST:/channels/222/messages"))
+        end)
+
+        it("falls back cleanly when X-RateLimit-Reset-After is absent", function()
+            local bucket = ratelimiter.Bucket.new()
+            bucket:update({
+                ["x-ratelimit-remaining"] = "0",
+                ["x-ratelimit-limit"] = "5",
+            })
+
+            assert.equals(5, bucket.reset_after)
+            assert.is_true(bucket:isRateLimited())
+        end)
     end)
 end)

@@ -93,6 +93,28 @@ describe("ComponentContext", function()
         assert.equals(5, calls[1].payload.type)
     end)
 
+    it("defer preserves flags with ephemeral and edit falls back to interaction.application_id", function()
+        local calls = {}
+        local client = {
+            rest = {
+                create_interaction_response = function(_self, interaction_id, interaction_token, payload)
+                    table.insert(calls, { kind = "create", interaction_id = interaction_id, payload = payload })
+                end,
+                edit_interaction_response = function(_self, application_id, interaction_token, payload)
+                    table.insert(calls, { kind = "edit", application_id = application_id, payload = payload })
+                end,
+            },
+        }
+        local ctx = ComponentContext.new({ id = "1", token = "tok", application_id = "app_fallback" }, client)
+
+        ctx:defer({ with_message = true, ephemeral = true, flags = 32768 })
+        ctx:edit("updated")
+
+        assert.equals(5, calls[1].payload.type)
+        assert.equals(32768 + 64, calls[1].payload.data.flags)
+        assert.equals("app_fallback", calls[2].application_id)
+    end)
+
     it("errors when responding without a rest client attached", function()
         local ctx = ComponentContext.new({ id = "1", token = "tok" }, nil)
 

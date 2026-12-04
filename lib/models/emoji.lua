@@ -50,7 +50,8 @@ end
 -- Get emoji URL
 function Emoji:get_url(size)
     local size_str = size or "480"
-    return "https://cdn.discordapp.com/emojis/" .. self.id .. ".png?size=" .. size_str
+    local ext = self.animated and "gif" or "png"
+    return "https://cdn.discordapp.com/emojis/" .. self.id .. "." .. ext .. "?size=" .. size_str
 end
 
 function Emoji:edit(opts)

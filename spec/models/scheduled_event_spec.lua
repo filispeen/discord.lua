@@ -23,8 +23,8 @@ local function fake_http()
                 scheduled_start_time = "2026-01-01T00:00:00Z",
             }
         end,
-        delete = function(_self, endpoint)
-            table.insert(calls, { method = "DELETE", endpoint = endpoint })
+        delete = function(_self, endpoint, opts)
+            table.insert(calls, { method = "DELETE", endpoint = endpoint, opts = opts })
             return true
         end,
     }
@@ -91,7 +91,8 @@ describe("ScheduledEvent", function()
         assert.equals("Renamed night", event.name)
     end)
 
-    it("sets entity_type external and metadata when editing with a location", function()
+    it("sets entity_type external, json.null channel_id, and metadata when editing with a location", function()
+        local json = require("./core/json_compat")
         local http = fake_http()
         local event = ScheduledEvent.new(event_payload(), nil, http)
 
@@ -99,7 +100,7 @@ describe("ScheduledEvent", function()
 
         assert.equals(3, http.calls[1].payload.entity_type)
         assert.equals("The Park", http.calls[1].payload.entity_metadata.location)
-        assert.is_nil(http.calls[1].payload.channel_id)
+        assert.equals(json.null, http.calls[1].payload.channel_id)
     end)
 
     it("starts the event as a shorthand for edit", function()
@@ -129,14 +130,15 @@ describe("ScheduledEvent", function()
         assert.equals(4, http.calls[1].payload.status)
     end)
 
-    it("deletes the event through the attached http client", function()
+    it("deletes the event through the attached http client with optional reason", function()
         local http = fake_http()
         local event = ScheduledEvent.new(event_payload(), nil, http)
 
-        event:delete()
+        event:delete("canceled by host")
 
         assert.equals("DELETE", http.calls[1].method)
         assert.equals("/guilds/g1/scheduled-events/1", http.calls[1].endpoint)
+        assert.equals("canceled by host", http.calls[1].opts.reason)
     end)
 
     it("fetches subscribers with default pagination", function()
@@ -146,7 +148,7 @@ describe("ScheduledEvent", function()
         local subscribers = event:fetch_subscribers()
 
         assert.equals("GET", http.calls[1].method)
-        assert.equals("/guilds/g1/scheduled-events/1/users?limit=100&with_member=0", http.calls[1].endpoint)
+        assert.equals("/guilds/g1/scheduled-events/1/users?limit=100&with_member=false", http.calls[1].endpoint)
         assert.equals("u1", subscribers[1].id)
     end)
 
@@ -157,7 +159,7 @@ describe("ScheduledEvent", function()
         event:fetch_subscribers({ limit = 10, with_member = true, before = "u5", after = "u1" })
 
         assert.equals(
-            "/guilds/g1/scheduled-events/1/users?limit=10&with_member=1&before=u5&after=u1",
+            "/guilds/g1/scheduled-events/1/users?limit=10&with_member=true&before=u5&after=u1",
             http.calls[1].endpoint
         )
     end)
