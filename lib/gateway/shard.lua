@@ -65,7 +65,7 @@ Shard._state = {
 }
 
 -- Create a new Shard
-function Shard.new(client, shard_id, total_shards)
+function Shard.new(client, shard_id, total_shards, gateway_url)
     local self = {
         client = client,
         shard_id = shard_id,
@@ -74,6 +74,7 @@ function Shard.new(client, shard_id, total_shards)
         listeners = {},
         _state = {},
         _closing = false,
+        _gateway_url = gateway_url,
     }
     setmetatable(self, { __index = Shard })
     self:reset_state()
@@ -104,27 +105,50 @@ function Shard:connect()
 
     self._closing = false
 
-    local gateway_url = self._state.session_id and self._state.resume_gateway_url
+    local using_resume_url = self._state.session_id ~= nil and self._state.resume_gateway_url ~= nil
+    local gateway_url = using_resume_url and self._state.resume_gateway_url or self._gateway_url
     if not gateway_url then
         local gateway_info = self.client:get("/gateway/bot")
         if not gateway_info or not gateway_info.url then
             error("Failed to get gateway URL")
         end
         gateway_url = gateway_info.url
+        self._gateway_url = gateway_url
     end
 
-    -- Create WebSocket connection
     local websocket = require_dependency("coro-websocket")
     local utils = require("../utils")
     local ws_adapter = require("./ws_adapter")
-    gateway_url = gateway_url:gsub("/+$", "")
-    local options, parse_err = utils.parseUrl(gateway_url .. "/?v=10&encoding=json")
-    if not options then
-        error("Failed to parse gateway URL: " .. tostring(parse_err))
+    local function open_socket(target_url)
+        target_url = target_url:gsub("/+$", "")
+        local options, parse_err = utils.parseUrl(target_url .. "/?v=10&encoding=json")
+        if not options then
+            return nil, "Failed to parse gateway URL: " .. tostring(parse_err)
+        end
+        local res, read, write = websocket.connect(options)
+        if not res then
+            return nil, "Failed to connect to gateway: " .. tostring(read)
+        end
+        return res, read, write
     end
-    local res, read, write = websocket.connect(options)
+
+    local res, read, write = open_socket(gateway_url)
+    if not res and using_resume_url then
+        self._state.session_id = nil
+        self._state.seq = 0
+        self._state.resume_gateway_url = nil
+        local fallback_url = self._gateway_url
+        if not fallback_url then
+            local gateway_info = self.client:get("/gateway/bot")
+            fallback_url = gateway_info and gateway_info.url
+            self._gateway_url = fallback_url
+        end
+        if fallback_url then
+            res, read, write = open_socket(fallback_url)
+        end
+    end
     if not res then
-        error("Failed to connect to gateway: " .. tostring(read))
+        error(tostring(read))
     end
     local ws = ws_adapter.wrap(res, read, write)
     self.ws = ws
@@ -227,7 +251,7 @@ function Shard:change_presence(status, activity_payload, since)
         d = {
             activities = activities,
             afk = false,
-            since = since or 0,
+            since = since or json.null,
             status = status or "online",
         },
     })
@@ -307,7 +331,7 @@ function Shard:_on_close(code, reason)
     self._state.awaiting_ack = false
     self:clear_heartbeat()
     self:emit("disconnect", { code = code or 1006, reason = reason or "Connection closed" })
-    if code == 4007 or code == 4009 then
+    if code == 1000 or code == 1001 or code == 4003 or code == 4005 or code == 4007 or code == 4009 then
         self._state.session_id = nil
         self._state.seq = 0
         self._state.resume_gateway_url = nil
@@ -336,7 +360,7 @@ function Shard:close()
     if self.ws then
         local ws = self.ws
         self.ws = nil
-        ws:close()
+        ws:close(1000, "Normal closure")
     end
     if self._state.connected then
         self._state.connected = false
@@ -368,7 +392,7 @@ function Shard:_build_identify()
         identify_data.presence = {
             status = initial_status,
             activities = activity_payload and { activity_payload } or {},
-            since = 0,
+            since = json.null,
             afk = false,
         }
     end

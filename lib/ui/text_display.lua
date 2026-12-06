@@ -25,6 +25,7 @@ function TextDisplay.new(content)
     end
 
     self.content = content
+    self.v2 = true
     return self
 end
 

@@ -286,11 +286,11 @@ function Route:remove_role(guild_id, user_id, role_id, reason)
 end
 
 function Route:pin_message(channel_id, message_id, reason)
-    return self.http:put("/channels/" .. channel_id .. "/pins/" .. message_id, nil, opts_with_reason(reason))
+    return self.http:put("/channels/" .. channel_id .. "/messages/pins/" .. message_id, nil, opts_with_reason(reason))
 end
 
 function Route:unpin_message(channel_id, message_id, reason)
-    return self.http:delete("/channels/" .. channel_id .. "/pins/" .. message_id, opts_with_reason(reason))
+    return self.http:delete("/channels/" .. channel_id .. "/messages/pins/" .. message_id, opts_with_reason(reason))
 end
 
 function Route:get_reaction_users(channel_id, message_id, emoji, params)
@@ -363,7 +363,7 @@ function Route:get_webhook(webhook_id)
 end
 
 function Route:get_webhook_with_token(webhook_id, webhook_token)
-    return self.http:get("/webhooks/" .. webhook_id .. "/" .. webhook_token)
+    return self.http:get("/webhooks/" .. webhook_id .. "/" .. webhook_token, { auth = false })
 end
 
 function Route:edit_webhook(webhook_id, payload, reason)
@@ -459,43 +459,43 @@ function Route:edit_interaction_response(application_id, interaction_token, payl
     local endpoint = "/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/@original"
     if files and #files > 0 then
         local Multipart = require("./multipart")
-        return self.http:patch_multipart(endpoint, Multipart.with_attachments(payload, files), files)
+        return self.http:patch_multipart(endpoint, Multipart.with_attachments(payload, files), files, { auth = false })
     end
-    return self.http:patch(endpoint, payload)
+    return self.http:patch(endpoint, payload, { auth = false })
 end
 
 function Route:get_original_interaction_response(application_id, interaction_token)
-    return self.http:get("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/@original")
+    return self.http:get("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/@original", { auth = false })
 end
 
 function Route:delete_original_interaction_response(application_id, interaction_token)
-    return self.http:delete("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/@original")
+    return self.http:delete("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/@original", { auth = false })
 end
 
 function Route:create_followup_message(application_id, interaction_token, payload, files)
     local endpoint = "/webhooks/" .. application_id .. "/" .. interaction_token
     if files and #files > 0 then
         local Multipart = require("./multipart")
-        return self.http:post_multipart(endpoint, Multipart.with_attachments(payload, files), files)
+        return self.http:post_multipart(endpoint, Multipart.with_attachments(payload, files), files, { auth = false })
     end
-    return self.http:post(endpoint, payload)
+    return self.http:post(endpoint, payload, { auth = false })
 end
 
 function Route:get_followup_message(application_id, interaction_token, message_id)
-    return self.http:get("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/" .. message_id)
+    return self.http:get("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/" .. message_id, { auth = false })
 end
 
 function Route:edit_followup_message(application_id, interaction_token, message_id, payload, files)
     local endpoint = "/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/" .. message_id
     if files and #files > 0 then
         local Multipart = require("./multipart")
-        return self.http:patch_multipart(endpoint, Multipart.with_attachments(payload, files), files)
+        return self.http:patch_multipart(endpoint, Multipart.with_attachments(payload, files), files, { auth = false })
     end
-    return self.http:patch(endpoint, payload)
+    return self.http:patch(endpoint, payload, { auth = false })
 end
 
 function Route:delete_followup_message(application_id, interaction_token, message_id)
-    return self.http:delete("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/" .. message_id)
+    return self.http:delete("/webhooks/" .. application_id .. "/" .. interaction_token .. "/messages/" .. message_id, { auth = false })
 end
 
 -- Soundboard
@@ -718,7 +718,7 @@ function Route:delete_template(guild_id, code)
 end
 
 function Route:get_current_application()
-    return self.http:get("/oauth2/applications/@me")
+    return self.http:get("/applications/@me")
 end
 
 function Route:edit_current_application(payload)

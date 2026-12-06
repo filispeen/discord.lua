@@ -26,6 +26,9 @@ local Emitter = require("../core/emitter")
 
 local TEXT_OPCODE = 1
 local BINARY_OPCODE = 2
+local CLOSE_OPCODE = 8
+local PING_OPCODE = 9
+local PONG_OPCODE = 10
 
 local M = {}
 
@@ -65,12 +68,18 @@ function M.wrap(_res, read, write)
         end
     end
 
-    function ws:close()
+    function ws:close(code, reason)
         if self._closed then
             return
         end
         self._closed = true
         local co = coroutine.create(function()
+            if code then
+                local hi = math.floor(code / 256) % 256
+                local lo = code % 256
+                local payload = string.char(hi, lo) .. (reason or "")
+                pcall(self._write, { opcode = CLOSE_OPCODE, payload = payload })
+            end
             self._write()
         end)
         coroutine.resume(co)
@@ -86,7 +95,7 @@ function M.wrap(_res, read, write)
                     self:emit("close", 1006, "Connection closed without a close frame")
                     return
                 end
-                if message.opcode == 8 then
+                if message.opcode == CLOSE_OPCODE then
                     self._closed = true
                     local payload = message.payload or ""
                     local code = 1005
@@ -99,8 +108,14 @@ function M.wrap(_res, read, write)
                     coroutine.resume(close_thread)
                     self:emit("close", code, reason)
                     return
+                elseif message.opcode == PING_OPCODE then
+                    local pong_thread = coroutine.create(function()
+                        pcall(self._write, { opcode = PONG_OPCODE, payload = message.payload or "" })
+                    end)
+                    coroutine.resume(pong_thread)
+                elseif message.opcode ~= PONG_OPCODE then
+                    self:emit("message", message.payload, message.opcode == BINARY_OPCODE)
                 end
-                self:emit("message", message.payload, message.opcode == BINARY_OPCODE)
             end
         end)
 

@@ -53,7 +53,7 @@ describe("Emoji", function()
             name = "test",
         })
 
-        assert.equals("https://cdn.discordapp.com/emojis/123.png?size=480", emoji:get_url())
+        assert.equals("https://cdn.discordapp.com/emojis/123.png?size=512", emoji:get_url())
     end)
 
     it("get_url uses .gif for animated emojis", function()

@@ -29,6 +29,7 @@
 --     Optional callback invoked when the timeout elapses.
 
 local class = require("../core/class")
+local uv = require("../core/luv_compat")
 
 local MAX_ROWS = 5
 
@@ -68,12 +69,17 @@ local function next_free_row(self, item)
 end
 
 function View:add(item)
-    if not item.v2 and item.type ~= "action_row" and item.row == nil then
-        local row = next_free_row(self, item)
-        if row == nil then
-            error("view already has 5 full rows, cannot add more items")
+    if not item.v2 and item.type ~= "action_row" then
+        if item.row ~= nil and (item.row < 0 or item.row >= MAX_ROWS) then
+            error("row must be between 0 and 4")
         end
-        item.row = row
+        if item.row == nil then
+            local row = next_free_row(self, item)
+            if row == nil then
+                error("view already has 5 full rows, cannot add more items")
+            end
+            item.row = row
+        end
     end
 
     item.view = self
@@ -99,13 +105,60 @@ end
 
 -- Finds an attached item by custom_id, used to route an incoming
 -- INTERACTION_CREATE payload to the item that should handle it.
-function View:find_item(custom_id)
-    for _, item in ipairs(self.items) do
-        if item.custom_id == custom_id then
-            return item
+local function find_recursive(items, custom_id)
+    for _, item in ipairs(items or {}) do
+        if type(item) == "table" then
+            if item.custom_id == custom_id then
+                return item
+            end
+            if item.accessory and item.accessory.custom_id == custom_id then
+                return item.accessory
+            end
+            if item.component and item.component.custom_id == custom_id then
+                return item.component
+            end
+            local found = find_recursive(item.items, custom_id)
+                or find_recursive(item.components, custom_id)
+            if found then
+                return found
+            end
         end
     end
     return nil
+end
+
+function View:find_item(custom_id)
+    return find_recursive(self.items, custom_id)
+end
+
+function View:start_timeout()
+    if not self.timeout_ms or self.timeout_ms <= 0 or self.stopped then
+        return self
+    end
+    if self._timer_handle then
+        if self._timer_handle.stop then self._timer_handle:stop() end
+        if self._timer_handle.close then self._timer_handle:close() end
+        self._timer_handle = nil
+    end
+    if uv and uv.new_timer then
+        local timer = uv.new_timer()
+        self._timer_handle = timer
+        timer:start(math.floor(self.timeout_ms), 0, function()
+            if self._timer_handle ~= timer then
+                return
+            end
+            self._timer_handle = nil
+            if timer.close then timer:close() end
+            if self.stopped then
+                return
+            end
+            self.stopped = true
+            if type(self.on_timeout) == "function" then
+                self.on_timeout(self)
+            end
+        end)
+    end
+    return self
 end
 
 function View:clear()

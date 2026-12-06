@@ -145,7 +145,7 @@ end
 -- channel type is 2 in the API, distinct from the placeholder mapping in
 -- get_type_name above (kept as-is to avoid disturbing existing behavior).
 function Channel:is_voice()
-    return self.type == 2
+    return self.type == 2 or self.type == 13
 end
 
 function Channel:is_thread()

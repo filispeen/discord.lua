@@ -645,6 +645,9 @@ end
 -- Bot:interaction when an INTERACTION_CREATE dispatch matches a custom_id.
 function Bot:component(view)
     table.insert(self.components, view)
+    if type(view) == "table" and type(view.start_timeout) == "function" then
+        view:start_timeout()
+    end
     return self
 end
 
@@ -787,8 +790,10 @@ function Bot:connect()
     self.client:_create_http()
     self.http = self.client.http
 
+    self._commands_synced = false
     self.client:on("ready", function()
-        if self.auto_sync_commands then
+        if self.auto_sync_commands and not self._commands_synced then
+            self._commands_synced = true
             self:sync_commands()
         end
         self:emit("ready")
@@ -813,7 +818,36 @@ function Bot:connect()
 
     -- Forward shard lifecycle events so bot:on("shard_ready", ...) and
     -- bot:event("shard_ready")(...) work the same way "ready" does.
-    for _, event_name in ipairs({ "shard_ready", "shard_error", "shard_disconnect" }) do
+    local forwarded_events = {
+        "shard_ready", "shard_error", "shard_disconnect",
+        "message_update", "message_delete", "message_delete_bulk",
+        "message_reaction_add", "message_reaction_remove",
+        "message_reaction_remove_all", "message_reaction_remove_emoji",
+        "presence_update", "typing_start", "user_update",
+        "guild_create", "guild_update", "guild_delete",
+        "guild_member_add", "guild_member_update", "guild_member_remove", "guild_members_chunk",
+        "guild_role_create", "guild_role_update", "guild_role_delete",
+        "guild_ban_add", "guild_ban_remove",
+        "guild_emojis_update", "guild_stickers_update",
+        "guild_integrations_update", "integration_create", "integration_update", "integration_delete",
+        "guild_scheduled_event_create", "guild_scheduled_event_update", "guild_scheduled_event_delete",
+        "guild_scheduled_event_user_add", "guild_scheduled_event_user_remove",
+        "channel_create", "channel_update", "channel_delete", "channel_pins_update",
+        "thread_create", "thread_update", "thread_delete", "thread_list_sync",
+        "thread_member_update", "thread_members_update",
+        "webhooks_update", "invite_create", "invite_delete",
+        "automod_rule_create", "automod_rule_update", "automod_rule_delete", "automod_action_execution",
+        "message_poll_vote_add", "message_poll_vote_remove",
+        "stage_instance_create", "stage_instance_update", "stage_instance_delete",
+        "guild_soundboard_sound_create", "guild_soundboard_sound_update",
+        "guild_soundboard_sound_delete", "guild_soundboard_sounds_update",
+        "audit_log_entry_create",
+        "entitlement_create", "entitlement_update", "entitlement_delete",
+        "subscription_create", "subscription_update", "subscription_delete",
+        "voice_channel_effect_send", "voice_channel_status_update",
+        "application_command_permissions_update",
+    }
+    for _, event_name in ipairs(forwarded_events) do
         self.client:on(event_name, function(...)
             self:emit(event_name, ...)
         end)

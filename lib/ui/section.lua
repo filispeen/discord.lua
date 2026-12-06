@@ -34,6 +34,7 @@ function Section.new(opts)
 
     self.components = components
     self.accessory = opts.accessory
+    self.v2 = true
 
     return self
 end

@@ -24,17 +24,17 @@ local function extract_id_from_guild(ctx)
         end
         return guild.id
     end
-    return guild
+    return guild or ctx.guild_id
 end
 
--- Helper to check if ctx's author has any role matching predicate(role)
 local function author_has_role(ctx, predicate)
-    if not ctx.guild then
+    local guild_id = extract_id_from_guild(ctx)
+    if not guild_id or not ctx.bot then
         return false
     end
     local author_id = extract_id_from_author(ctx)
-    local member = ctx.bot:get_member(author_id)
-    local member_roles = member and member.roles or ctx.author.roles or {}
+    local member = ctx.bot.members and ctx.bot:get_member(guild_id, author_id) or ctx.bot:get_member(author_id)
+    local member_roles = member and member.roles or (type(ctx.author) == "table" and ctx.author.roles) or {}
 
     local role_ids = {}
     for _, role in ipairs(member_roles) do
@@ -46,7 +46,7 @@ local function author_has_role(ctx, predicate)
     end
 
     for _, role_id in ipairs(role_ids) do
-        local role = ctx.bot:get_role(role_id)
+        local role = ctx.bot.roles and ctx.bot:get_role(guild_id, role_id) or ctx.bot:get_role(role_id)
         if role and predicate(role) then
             return true
         end
@@ -65,9 +65,16 @@ end
 -- Owner check
 function M.owner(_func)
     return M.Check("owner", function(ctx)
+        if not ctx.bot or not ctx.bot.owner_id then
+            return false
+        end
         local author_id = extract_id_from_author(ctx)
-        local member = ctx.bot:get_member(author_id)
-        return member and member.id == ctx.bot.owner_id
+        if author_id ~= nil then
+            return author_id == ctx.bot.owner_id
+        end
+        local member = ctx.bot.get_member and ctx.bot:get_member(author_id)
+        local member_id = member and (member.id or (member.user and member.user.id))
+        return member_id ~= nil and member_id == ctx.bot.owner_id
     end)
 end
 
@@ -108,10 +115,11 @@ end
 -- Guild check
 function M.guild(guild_id, _func)
     return M.Check("guild", function(ctx)
-        if not ctx.guild then
+        local gid = extract_id_from_guild(ctx)
+        if not gid then
             return false
         end
-        return extract_id_from_guild(ctx) == guild_id
+        return gid == guild_id
     end)
 end
 

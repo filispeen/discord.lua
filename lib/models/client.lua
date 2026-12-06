@@ -115,7 +115,7 @@ function Client:get_application_id()
     if not self.http then
         return nil
     end
-    local response = self.http:get("/oauth2/applications/@me")
+    local response = self.http:get("/applications/@me")
     if response and response.id then
         self.application_id = response.id
     end
@@ -423,20 +423,19 @@ end
 function Client:start_gateway()
     local gateway_manager = require("../gateway/manager")
 
-    self.gateway = gateway_manager.new(self, 1)
+    self.gateway = gateway_manager.new(self)
 
-    -- Listen for gateway events
-    self.gateway:on_shard_ready(function(shard_id, shard)
+    self.gateway:on_shard_ready(nil, function(shard_id, shard)
         self:dispatch_shard_ready(shard_id, shard)
         self:emit("shard_ready", shard_id, shard)
     end)
 
-    self.gateway:on_shard_error(function(shard_id, shard, error)
+    self.gateway:on_shard_error(nil, function(shard_id, shard, error)
         self:dispatch_shard_error(shard_id, shard, error)
         self:emit("shard_error", shard_id, shard, error)
     end)
 
-    self.gateway:on_shard_disconnect(function(shard_id, shard, event)
+    self.gateway:on_shard_disconnect(nil, function(shard_id, shard, event)
         self:dispatch_shard_disconnect(shard_id, shard, event)
         self:emit("shard_disconnect", shard_id, shard, event)
     end)
@@ -610,7 +609,7 @@ function Client:start_gateway()
     self.gateway:on_dispatch("GUILD_CREATE", function(data)
         if data and data.id then
             local Guild = require("./guild")
-            self.guilds[data.id] = Guild.new(data, self.http)
+            self.guilds[data.id] = Guild.new(data, self.http, self)
             self.channels:put_many(data.channels, data.id)
             if data.voice_states then
                 for _, vs in ipairs(data.voice_states) do
@@ -640,7 +639,7 @@ function Client:start_gateway()
     self.gateway:on_dispatch("GUILD_UPDATE", function(data)
         if data and data.id then
             local Guild = require("./guild")
-            self.guilds[data.id] = Guild.new(data, self.http)
+            self.guilds[data.id] = Guild.new(data, self.http, self)
         end
         self:emit("guild_update", data)
     end)
@@ -1031,8 +1030,8 @@ end
 function Client:once(event, callback)
     local once_fn
     once_fn = function(...)
-        callback(...)
         self:off(event, once_fn)
+        callback(...)
     end
     self:on(event, once_fn)
     return self
@@ -1183,13 +1182,19 @@ function Client:get_guild(id)
     if self.guilds and self.guilds[id] then
         return self.guilds[id]
     end
+    local data = nil
     if self.rest then
-        return self.rest:get_guild(id)
+        data = self.rest:get_guild(id)
+    elseif self.http then
+        data = self.http:get("/guilds/" .. id)
     end
-    if self.http then
-        return self.http:get("/guilds/" .. id)
+    if type(data) == "table" and data.id then
+        local Guild = require("./guild")
+        local guild = Guild.new(data, self.http, self)
+        self.guilds[data.id] = guild
+        return guild
     end
-    return nil
+    return data
 end
 
 -- Gateway event dispatch methods

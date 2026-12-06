@@ -612,8 +612,6 @@ function VoiceGateway:identify()
             server_id = self.guild_id,
             session_id = self.state.session_id,
             token = self.state.token,
-            shard = 0,  -- TODO: get from client
-            total_shards = 1,
             max_dave_protocol_version = max_dave_version,
         },
     }

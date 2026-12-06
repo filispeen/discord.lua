@@ -245,10 +245,14 @@ function Client:request(method, endpoint, options)
                 if wait > 0 then
                     sleep_fn(wait)
                 else
-                    local ok_bucket = (not self.ratelimiter.consume) or (self.ratelimiter:consume(rate_key) ~= false)
-                    local ok_global = (not self.ratelimiter.consume_global) or (self.ratelimiter:consume_global() ~= false)
-                    if ok_bucket and ok_global then
-                        break
+                    local bucket_blocked = self.ratelimiter.is_rate_limited and self.ratelimiter:is_rate_limited(rate_key)
+                    local global_blocked = self.ratelimiter.is_global_rate_limited and self.ratelimiter:is_global_rate_limited()
+                    if not bucket_blocked and not global_blocked then
+                        local ok_bucket = (not self.ratelimiter.consume) or (self.ratelimiter:consume(rate_key) ~= false)
+                        local ok_global = ok_bucket and ((not self.ratelimiter.consume_global) or (self.ratelimiter:consume_global() ~= false))
+                        if ok_bucket and ok_global then
+                            break
+                        end
                     end
                     sleep_fn(0.05)
                 end
@@ -274,12 +278,14 @@ function Client:request(method, endpoint, options)
                 local _, data = pcall(json.decode, response_body or "")
                 data = type(data) == "table" and data or {}
                 local retry_after = tonumber(data.retry_after or response_headers["retry-after"] or 0) or 0
+                local scope = tostring(response_headers["x-ratelimit-scope"] or ""):lower()
                 local is_global = data.global == true
                     or tostring(response_headers["x-ratelimit-global"]):lower() == "true"
-                    or tostring(response_headers["x-ratelimit-scope"]):lower() == "global"
+                    or scope == "global"
+                local is_shared = scope == "shared"
                 if is_global and self.ratelimiter and self.ratelimiter.set_global_remaining then
                     self.ratelimiter:set_global_remaining(0, nil, retry_after)
-                elseif not is_global and retry_after > 0 and self.ratelimiter and self.ratelimiter.set_bucket_backoff then
+                elseif not is_global and not is_shared and retry_after > 0 and self.ratelimiter and self.ratelimiter.set_bucket_backoff then
                     self.ratelimiter:set_bucket_backoff(rate_key, retry_after)
                 end
                 rate_limit_attempts = rate_limit_attempts + 1
@@ -315,11 +321,16 @@ function Client:get(endpoint, options)
     return self:request("GET", endpoint, options)
 end
 
--- POST wrapper
+local function copy_options(options)
+    local copy = {}
+    for k, v in pairs(options or {}) do copy[k] = v end
+    return copy
+end
+
 function Client:post(endpoint, body, options)
-    options = options or {}
-    options.body = body
-    return self:request("POST", endpoint, options)
+    local req_opts = copy_options(options)
+    req_opts.body = body
+    return self:request("POST", endpoint, req_opts)
 end
 
 -- Sends an initial interaction response. Discord authenticates this endpoint
@@ -342,37 +353,36 @@ end
 
 -- PUT wrapper
 function Client:put(endpoint, body, options)
-    options = options or {}
-    options.body = body
-    return self:request("PUT", endpoint, options)
+    local req_opts = copy_options(options)
+    req_opts.body = body
+    return self:request("PUT", endpoint, req_opts)
 end
 
--- PATCH wrapper
 function Client:patch(endpoint, body, options)
-    options = options or {}
-    options.body = body
-    return self:request("PATCH", endpoint, options)
+    local req_opts = copy_options(options)
+    req_opts.body = body
+    return self:request("PATCH", endpoint, req_opts)
 end
 
 function Client:post_multipart(endpoint, payload, files, options)
-    options = options or {}
-    options.body = payload
-    options.files = files
-    return self:request("POST", endpoint, options)
+    local req_opts = copy_options(options)
+    req_opts.body = payload
+    req_opts.files = files
+    return self:request("POST", endpoint, req_opts)
 end
 
 function Client:patch_multipart(endpoint, payload, files, options)
-    options = options or {}
-    options.body = payload
-    options.files = files
-    return self:request("PATCH", endpoint, options)
+    local req_opts = copy_options(options)
+    req_opts.body = payload
+    req_opts.files = files
+    return self:request("PATCH", endpoint, req_opts)
 end
 
 function Client:put_multipart(endpoint, payload, files, options)
-    options = options or {}
-    options.body = payload
-    options.files = files
-    return self:request("PUT", endpoint, options)
+    local req_opts = copy_options(options)
+    req_opts.body = payload
+    req_opts.files = files
+    return self:request("PUT", endpoint, req_opts)
 end
 
 -- DELETE wrapper

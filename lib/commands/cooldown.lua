@@ -72,7 +72,7 @@ local function extract_id_from_guild(ctx)
         end
         return guild.id
     end
-    return guild
+    return guild or ctx.guild_id
 end
 
 local function extract_id_from_channel(ctx)
@@ -83,7 +83,7 @@ local function extract_id_from_channel(ctx)
         end
         return channel.id
     end
-    return channel
+    return channel or ctx.channel_id
 end
 
 -- BucketType: each function returns a bucketing key for a ctx, or nil

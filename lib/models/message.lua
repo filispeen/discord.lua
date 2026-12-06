@@ -301,6 +301,13 @@ function Message:reply(content, opts)
         error("Message has no http client attached, cannot reply")
     end
     local payload, files = message_payload(content, opts)
+    if payload.message_reference == nil and self.id then
+        payload.message_reference = {
+            message_id = self.id,
+            channel_id = self.channel_id,
+            guild_id = self.guild_id,
+        }
+    end
     local endpoint = "/channels/" .. self.channel_id .. "/messages"
     if files and #files > 0 then
         local Multipart = require("../http/multipart")

@@ -73,16 +73,42 @@ function SlashCommandGroup:find(path)
     return subgroup and subgroup:find(rest) or nil
 end
 
-function SlashCommandGroup:collect_checks()
-    return self.checks
+function SlashCommandGroup:collect_checks(path)
+    local checks = {}
+    for _, check in ipairs(self.checks or {}) do
+        checks[#checks + 1] = check
+    end
+    if path and #path >= 2 then
+        local subgroup = self.subgroups[path[1]]
+        if subgroup then
+            local rest = {}
+            for i = 2, #path do rest[#rest + 1] = path[i] end
+            for _, check in ipairs(subgroup:collect_checks(rest)) do
+                checks[#checks + 1] = check
+            end
+        end
+    end
+    return checks
+end
+
+local function sorted_keys(tbl)
+    local keys = {}
+    for k in pairs(tbl) do keys[#keys + 1] = k end
+    table.sort(keys)
+    return keys
 end
 
 function SlashCommandGroup:to_dict()
     local options = {}
-    for _, cmd in pairs(self.subcommands) do options[#options + 1] = subcommand_option(cmd) end
-    for _, subgroup in pairs(self.subgroups) do
+    for _, name in ipairs(sorted_keys(self.subcommands)) do
+        options[#options + 1] = subcommand_option(self.subcommands[name])
+    end
+    for _, name in ipairs(sorted_keys(self.subgroups)) do
+        local subgroup = self.subgroups[name]
         local children = {}
-        for _, cmd in pairs(subgroup.subcommands) do children[#children + 1] = subcommand_option(cmd) end
+        for _, child_name in ipairs(sorted_keys(subgroup.subcommands)) do
+            children[#children + 1] = subcommand_option(subgroup.subcommands[child_name])
+        end
         options[#options + 1] = {
             type = SUB_COMMAND_GROUP,
             name = subgroup.name,

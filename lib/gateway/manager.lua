@@ -76,6 +76,7 @@ function ShardManager.new(client, max_concurrency)
     local self = {
         client = client,
         max_concurrency = max_concurrency or 1,
+        _explicit_max_concurrency = max_concurrency ~= nil,
         _shards = {},
         listeners = {},
     }
@@ -101,12 +102,16 @@ function ShardManager:start()
     end
 
     -- Update max concurrency
-    self.max_concurrency = math.min(self.max_concurrency, max_concurrency)
+    if self._explicit_max_concurrency then
+        self.max_concurrency = math.min(self.max_concurrency, max_concurrency)
+    else
+        self.max_concurrency = max_concurrency
+    end
 
     -- Create shards
     for i = 1, shards do
         local shard_id = i - 1
-        local shard = Shard.new(self.client, shard_id, shards)
+        local shard = Shard.new(self.client, shard_id, shards, gateway_info.url)
         shard:on_event("event", function(payload)
             self:_forward_dispatch(payload)
         end)
@@ -127,7 +132,7 @@ function ShardManager:start()
         self._shards[shard_id] = shard
     end
 
-    self._state = { timers = {}, queues = {}, ready_count = 0 }
+    self._state = { timers = {}, queues = {}, ready_count = 0, all_ready_fired = false }
     for bucket = 0, self.max_concurrency - 1 do
         self._state.queues[bucket] = {}
     end
@@ -136,9 +141,12 @@ function ShardManager:start()
     end
 
     local function fire_ready_listeners_once_all_up(ready_payload)
-        if self._state.ready_count >= shards and self.listeners.ready then
-            for _, callback in ipairs(self.listeners.ready) do
-                callback(ready_payload)
+        if not self._state.all_ready_fired and self._state.ready_count >= shards then
+            self._state.all_ready_fired = true
+            if self.listeners.ready then
+                for _, callback in ipairs(self.listeners.ready) do
+                    callback(ready_payload)
+                end
             end
         end
     end
@@ -184,9 +192,15 @@ function ShardManager:start()
             launch_next()
             fire_ready_listeners_once_all_up(ready_payload)
         end)
+        local function on_timeout()
+            if completed then return end
+            completed = true
+            close_timer(self._state, timeout)
+            schedule_next()
+        end
         timeout = uv.new_timer()
         table.insert(self._state.timers, timeout)
-        timeout:start(30000, 0, launch_next)
+        timeout:start(30000, 0, on_timeout)
         coroutine.wrap(function()
             local ok, err = pcall(function() shard:connect() end)
             if not ok then failed(err) end

@@ -10,6 +10,7 @@ function File.new(opts)
     self.url = opts.url
     self.spoiler = opts.spoiler or false
     self.id = opts.id
+    self.v2 = true
     return self
 end
 

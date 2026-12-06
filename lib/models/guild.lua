@@ -162,7 +162,8 @@ function Guild.new(data, http, client)
     self.features = data.features or {}
     self.verification_level = data.verification_level or 1
     self.vanity_url_code = data.vanity_url_code
-    self.premium_subscription_level = data.premium_subscription_level or 0
+    self.premium_tier = data.premium_tier or data.premium_subscription_level or 0
+    self.premium_subscription_level = self.premium_tier
     self.nsfw = data.nsfw or false
 
     -- Additional fields

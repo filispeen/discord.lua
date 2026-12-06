@@ -27,6 +27,7 @@ function Container.new(opts)
     self.components = opts.components or {}
     self.accent_color = opts.accent_color
     self.spoiler = opts.spoiler or false
+    self.v2 = true
 
     return self
 end

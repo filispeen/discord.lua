@@ -43,7 +43,7 @@ describe("Route parity endpoints", function()
         route:create_webhook("c1", { name = "hook" })
         route:follow_channel("c1", "c2")
 
-        assert.equals("/channels/c1/pins/m1", calls[1].endpoint)
+        assert.equals("/channels/c1/messages/pins/m1", calls[1].endpoint)
         assert.is_truthy(calls[2].endpoint:find("/channels/c1/messages/m1/reactions/fire?", 1, true))
         assert.is_truthy(calls[2].endpoint:find("limit=10", 1, true))
         assert.is_truthy(calls[2].endpoint:find("after=u1", 1, true))

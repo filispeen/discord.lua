@@ -71,6 +71,10 @@ local function extract_major_scope(path)
     if guild_id then
         scopes[#scopes + 1] = "guilds:" .. guild_id
     end
+    local interaction_id, interaction_token = path:match("/interactions/([^/]+)/([^/]+)")
+    if interaction_id and interaction_token then
+        scopes[#scopes + 1] = "interactions:" .. interaction_id .. ":" .. interaction_token
+    end
     return table.concat(scopes, "|")
 end
 
@@ -138,6 +142,14 @@ function M.Bucket:update(headers)
     local raw_remaining = headers["x-ratelimit-remaining"] or headers["X-RateLimit-Remaining"]
     local raw_limit = headers["x-ratelimit-limit"] or headers["X-RateLimit-Limit"]
     local raw_reset_after = headers["x-ratelimit-reset-after"] or headers["X-RateLimit-Reset-After"]
+
+    if raw_remaining == nil and raw_limit == nil and raw_reset_after == nil then
+        self.remaining = self.limit
+        self.time_remaining = 0
+        self.reset_at = 0
+        self.expires_at = now_seconds() + 300
+        return
+    end
 
     if raw_remaining ~= nil then
         self.remaining = tonumber(raw_remaining) or self.remaining

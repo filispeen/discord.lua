@@ -34,6 +34,7 @@ function Separator.new(opts)
         self.divider = true
     end
     self.spacing = spacing
+    self.v2 = true
 
     return self
 end

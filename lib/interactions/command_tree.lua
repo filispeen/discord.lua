@@ -64,12 +64,12 @@ function CommandTree:add(command)
 end
 
 function CommandTree:get(name, guild_id, command_type)
+    local global_match = nil
     for _, cmd in ipairs(self.commands) do
         if cmd.name == name and (command_type == nil or (cmd.type or 1) == command_type) then
             if cmd.guild_ids == nil then
-                return cmd
-            end
-            if guild_id ~= nil then
+                global_match = global_match or cmd
+            elseif guild_id ~= nil then
                 for _, gid in ipairs(cmd.guild_ids) do
                     if gid == guild_id then
                         return cmd
@@ -78,7 +78,7 @@ function CommandTree:get(name, guild_id, command_type)
             end
         end
     end
-    return nil
+    return global_match
 end
 
 -- Splits pending commands into global ones and a map of guild_id -> commands.
@@ -228,7 +228,7 @@ function CommandTree:dispatch_autocomplete(interaction, client)
         return false
     end
 
-    local top = self:get(data.name, interaction.guild_id)
+    local top = self:get(data.name, interaction.guild_id, 1)
     if not top then
         return false
     end
@@ -304,7 +304,7 @@ function CommandTree:resolve(interaction)
     end
 
     local checks = {}
-    for _, check in ipairs(top:collect_checks()) do
+    for _, check in ipairs(top:collect_checks(path)) do
         table.insert(checks, check)
     end
     for _, check in ipairs(resolved.checks or {}) do

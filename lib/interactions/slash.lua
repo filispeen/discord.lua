@@ -54,6 +54,24 @@ local function normalize_allowed_mentions(allowed_mentions)
     return allowed_mentions
 end
 
+local function normalize_embeds(embeds)
+    if type(embeds) ~= "table" then
+        return embeds
+    end
+    local out = {}
+    for i, embed in ipairs(embeds) do
+        out[i] = (type(embed) == "table" and type(embed.to_dict) == "function") and embed:to_dict() or embed
+    end
+    return out
+end
+
+local function normalize_components(components, view)
+    if view and type(view.to_components) == "function" then
+        return view:to_components()
+    end
+    return components
+end
+
 -- SlashCommandContext class
 M.SlashCommandContext = {
     author = nil,
@@ -115,10 +133,18 @@ function M.new(interaction, client, context_class)
     -- interaction.data.target_id points into interaction.data.resolved.
     local data = interaction.data
     if data and data.target_id and data.resolved then
-        if data.resolved.members and data.resolved.members[data.target_id] then
-            ctx.target_user = data.resolved.members[data.target_id]
-        elseif data.resolved.users and data.resolved.users[data.target_id] then
-            ctx.target_user = data.resolved.users[data.target_id]
+        local resolved_member = data.resolved.members and data.resolved.members[data.target_id]
+        local resolved_user = data.resolved.users and data.resolved.users[data.target_id]
+        if resolved_member and resolved_user then
+            local merged = {}
+            for k, v in pairs(resolved_user) do merged[k] = v end
+            for k, v in pairs(resolved_member) do merged[k] = v end
+            merged.user = resolved_user
+            ctx.target_user = merged
+        elseif resolved_member then
+            ctx.target_user = resolved_member
+        elseif resolved_user then
+            ctx.target_user = resolved_user
         end
 
         if data.resolved.messages and data.resolved.messages[data.target_id] then
@@ -262,10 +288,14 @@ function M.SlashCommandContext:respond(content, opts)
         data.tts = opts.tts
     end
     if opts.embeds then
-        data.embeds = opts.embeds
+        data.embeds = normalize_embeds(opts.embeds)
     end
-    if opts.components then
-        data.components = opts.components
+    local components = normalize_components(opts.components, opts.view)
+    if components then
+        data.components = components
+    end
+    if opts.poll then
+        data.poll = type(opts.poll.to_dict) == "function" and opts.poll:to_dict() or opts.poll
     end
     if opts.allowed_mentions then
         data.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
@@ -280,21 +310,58 @@ function M.SlashCommandContext:respond(content, opts)
         data = Multipart.with_attachments(data, files)
     end
     local payload = {
-        type = 4, -- CHANNEL_MESSAGE_WITH_SOURCE
+        type = 4,
         data = data,
     }
 
+    local req_opts = opts.with_response and { with_response = true } or nil
     return self.bot.rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         payload,
-        files
+        files,
+        req_opts
     )
 end
 
 -- Alias for respond, for familiarity with Message:reply.
 function M.SlashCommandContext:reply(content, opts)
     return self:respond(content, opts)
+end
+
+function M.SlashCommandContext:defer(opts)
+    opts = opts or {}
+    if not self.bot or not self.bot.rest then
+        error("SlashCommandContext has no rest client attached, cannot defer", 0)
+    end
+    local flags = opts.flags
+    if opts.ephemeral then
+        flags = bitwise.bor(flags or 0, 64)
+    end
+    local payload = { type = 5 }
+    if flags ~= nil then
+        payload.data = { flags = flags }
+    end
+    local req_opts = opts.with_response and { with_response = true } or nil
+    return self.bot.rest:create_interaction_response(
+        self.interaction_id,
+        self.interaction_token,
+        payload,
+        nil,
+        req_opts
+    )
+end
+
+function M.SlashCommandContext:send_modal(modal)
+    if not self.bot or not self.bot.rest then
+        error("SlashCommandContext has no rest client attached, cannot send modal", 0)
+    end
+    local data = modal.to_component and modal:to_component() or modal
+    return self.bot.rest:create_interaction_response(
+        self.interaction_id,
+        self.interaction_token,
+        { type = 9, data = data }
+    )
 end
 
 -- Edits the original interaction response, mirrors pycord's ctx.edit.
@@ -309,10 +376,11 @@ function M.SlashCommandContext:edit(content, opts)
         payload.flags = opts.flags
     end
     if opts.embeds then
-        payload.embeds = opts.embeds
+        payload.embeds = normalize_embeds(opts.embeds)
     end
-    if opts.components then
-        payload.components = opts.components
+    local components = normalize_components(opts.components, opts.view)
+    if components then
+        payload.components = components
     end
     if opts.allowed_mentions then
         payload.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
@@ -356,10 +424,11 @@ local function followup_payload(content, opts)
         payload.tts = opts.tts
     end
     if opts.embeds then
-        payload.embeds = opts.embeds
+        payload.embeds = normalize_embeds(opts.embeds)
     end
-    if opts.components then
-        payload.components = opts.components
+    local components = normalize_components(opts.components, opts.view)
+    if components then
+        payload.components = components
     end
     if opts.allowed_mentions then
         payload.allowed_mentions = opts.allowed_mentions

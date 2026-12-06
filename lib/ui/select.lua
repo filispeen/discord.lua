@@ -61,6 +61,10 @@ function Select.new(opts)
     self.min_values = min_values
     self.max_values = max_values
     self.options = opts.options or {}
+    self.channel_types = opts.channel_types
+    self.default_values = opts.default_values
+    self.required = opts.required
+    self.id = opts.id
     self.disabled = opts.disabled or false
     self.callback = opts.callback
     self.width = 5
@@ -97,6 +101,22 @@ function Select:to_component()
 
     if self.select_type == "string" then
         component.options = self.options
+    end
+
+    if self.select_type == "channel" and self.channel_types ~= nil then
+        component.channel_types = self.channel_types
+    end
+
+    if self.default_values ~= nil then
+        component.default_values = self.default_values
+    end
+
+    if self.required ~= nil then
+        component.required = self.required
+    end
+
+    if self.id ~= nil then
+        component.id = self.id
     end
 
     return component

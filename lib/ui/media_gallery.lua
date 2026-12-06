@@ -42,6 +42,7 @@ function MediaGallery.new(items)
     end
 
     self.items = items
+    self.v2 = true
     return self
 end
 
