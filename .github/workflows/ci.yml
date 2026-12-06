@@ -8,6 +8,10 @@ on:
   pull_request:
     branches: [main, master]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+
 jobs:
   lint:
     name: Lint with luacheck
@@ -18,8 +22,21 @@ jobs:
       - name: Install Lua/LuaRocks
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks libsodium-dev
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+
+      - name: Cache luacheck
+        id: luacheck-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/luarocks
+            /usr/local/share/lua/5.1
+            /usr/local/lib/lua/5.1
+            /usr/local/bin/luacheck
+          key: luacheck-lua5.1-${{ runner.os }}-v1
+
       - name: Install luacheck
+        if: steps.luacheck-cache.outputs.cache-hit != 'true'
         run: sudo luarocks install luacheck
 
       - name: Run luacheck
@@ -27,10 +44,10 @@ jobs:
 
       - name: Update lint badge
         uses: schneegans/dynamic-badges-action@v1.9.0
-        if: always()
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         with:
           auth: ${{ secrets.GIST_SECRET }}
-          gistID: ${{ secrets.GIST_ID}}
+          gistID: ${{ secrets.GIST_ID }}
           filename: lint-badge.json
           label: Lint with luacheck
           message: ${{ job.status }}
@@ -61,11 +78,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks libsodium-dev
+
       - name: Install lit/luvi/luvit
         run: |
           curl -L https://github.com/luvit/lit/raw/master/get-lit.sh | sh
           sudo install lit luvi luvit /usr/local/bin/
+
+      - name: Restore library cache
+        id: library-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: deps
+          key: lit-deps-${{ runner.os }}-${{ hashFiles('package.lua') }}
+
       - name: Install luvit dependencies
+        if: steps.library-cache.outputs.cache-hit != 'true'
         run: lit install luvit/coro-http luvit/coro-websocket luvit/secure-socket luvit/json
 
       - name: Validate native bundle installer
@@ -73,21 +100,32 @@ jobs:
           BUNDLE_INSTALL_DRY_RUN: 1
         run: luvit install.lua
 
+      - name: Cache busted
+        id: busted-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/luarocks
+            /usr/local/share/lua/5.1
+            /usr/local/lib/lua/5.1
+            /usr/local/bin/busted
+          key: busted-lua5.1-${{ runner.os }}-v1
+
       - name: Install busted
+        if: steps.busted-cache.outputs.cache-hit != 'true'
         run: sudo luarocks install busted
 
       - name: Run busted tests
         run: |
           eval "$(luarocks path --lua-version=5.1)"
-          LUA_PATH="./spec/?.lua;./deps/?.lua;./deps/?/init.lua;${LUA_PATH}" \
-          exec luvit spec/busted_runner.lua -p _spec.lua -r spec
+          LUA_PATH="./spec/?.lua;./deps/?.lua;./deps/?/init.lua;${LUA_PATH}"           exec luvit spec/busted_runner.lua -p _spec.lua -r spec
 
       - name: Update test badge
         uses: schneegans/dynamic-badges-action@v1.9.0
-        if: always()
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         with:
           auth: ${{ secrets.GIST_SECRET }}
-          gistID: ${{ secrets.GIST_ID}}
+          gistID: ${{ secrets.GIST_ID }}
           filename: test-badge.json
           label: Run busted tests
           message: ${{ job.status }}
@@ -136,6 +174,8 @@ jobs:
 
   discord-notify:
     name: Discord notification
+    needs: [lint, test]
+    if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
