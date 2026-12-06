@@ -147,7 +147,7 @@ describe("onboarding and monetization models", function()
         local http = {
             get = function(_, endpoint)
                 calls[#calls + 1] = endpoint
-                if endpoint == "/oauth2/applications/@me" then return { id = "app", name = "App" } end
+                if endpoint == "/applications/@me" then return { id = "app", name = "App" } end
                 if endpoint == "/applications/app/skus" then return { { id = "sku", application_id = "app", name = "Premium" } } end
                 return { { id = "e1", application_id = "app", sku_id = "sku" } }
             end,

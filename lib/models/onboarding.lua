@@ -100,10 +100,14 @@ function Onboarding:edit(opts)
     for index, prompt in ipairs(source_prompts or {}) do
         serialized_prompts[index] = type(prompt.to_dict) == "function" and prompt:to_dict() or prompt
     end
+    local enabled = self.enabled
+    if opts.enabled ~= nil then
+        enabled = opts.enabled
+    end
     local payload = {
         prompts = serialized_prompts,
         default_channel_ids = opts.default_channel_ids ~= nil and opts.default_channel_ids or self.default_channel_ids,
-        enabled = opts.enabled ~= nil and opts.enabled or self.enabled,
+        enabled = enabled,
         mode = opts.mode ~= nil and opts.mode or (self.mode ~= nil and self.mode or 0),
     }
     local Route = require("../http/route")

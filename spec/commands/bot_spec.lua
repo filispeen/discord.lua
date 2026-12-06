@@ -254,12 +254,13 @@ describe("Bot", function()
             assert.is_nil(received)
         end)
 
-        it("is called automatically by Bot:connect, clearing interactions registered beforehand", function()
+        it("is called automatically by Bot:connect on reconnect, clearing interactions registered beforehand", function()
             local bot = Bot.new()
+            bot.token = "token"
+            bot:connect()
             bot:interaction("confirm", function() end)
             bot:component({ items = {} })
 
-            bot.token = "token"
             bot:connect()
 
             assert.same({}, bot.interactions)
