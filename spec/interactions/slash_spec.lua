@@ -335,4 +335,99 @@ describe("SlashCommandContext", function()
             assert.equals("555", ctx:require_arg("user").id)
         end)
     end)
+
+
+    describe("member, permissions, and state-aware reply", function()
+        it("exposes interaction, member, member_permissions and checks permissions accurately", function()
+            local permission = require("./models/permission")
+            local interaction = {
+                id = "int1",
+                token = "tok1",
+                guild_id = "999",
+                member = {
+                    user = { id = "111", username = "mod" },
+                    permissions = tostring(permission.MANAGE_GUILD),
+                },
+                data = { name = "cfg", options = {} },
+            }
+            local ctx = slash.new(interaction, nil)
+            assert.equals(interaction, ctx.interaction)
+            assert.equals(interaction.member, ctx.member)
+            assert.is_true(ctx:has_permissions("manage_guild"))
+            assert.is_true(ctx:has_permissions(permission.MANAGE_GUILD))
+            assert.is_false(ctx:has_permissions("ban_members"))
+
+            local admin_ctx = slash.new({
+                id = "int2",
+                token = "tok2",
+                guild_id = "999",
+                member = {
+                    user = { id = "222" },
+                    permissions = tostring(permission.ADMINISTRATOR),
+                },
+                data = { name = "cfg", options = {} },
+            }, nil)
+            assert.is_true(admin_ctx:has_permissions("manage_guild"))
+            assert.is_true(admin_ctx:has_permissions({ "ban_members", "kick_members" }))
+
+            local dm_ctx = slash.new({
+                id = "int3",
+                token = "tok3",
+                user = { id = "333" },
+                data = { name = "cfg", options = {} },
+            }, nil)
+            assert.is_nil(dm_ctx.member)
+            assert.is_false(dm_ctx:has_permissions("manage_guild"))
+        end)
+
+        it("routes ctx:reply through respond, edit, and followup based on response state", function()
+            local calls = {}
+            local client = {
+                application_id = "app1",
+                rest = {
+                    create_interaction_response = function(_self, id, token, payload)
+                        table.insert(calls, { kind = "create", payload = payload })
+                    end,
+                    edit_interaction_response = function(_self, app_id, token, payload)
+                        table.insert(calls, { kind = "edit", payload = payload })
+                    end,
+                    create_followup_message = function(_self, app_id, token, payload)
+                        table.insert(calls, { kind = "followup", payload = payload })
+                        return { id = "m1", content = payload.content }
+                    end,
+                },
+            }
+
+            -- initial -> respond -> followup
+            local ctx1 = slash.new({ id = "1", token = "t1", data = { name = "a", options = {} } }, client)
+            ctx1:reply("first")
+            ctx1:reply("second")
+            assert.equals("create", calls[1].kind)
+            assert.equals(4, calls[1].payload.type)
+            assert.equals("followup", calls[2].kind)
+            assert.equals("second", calls[2].payload.content)
+
+            -- defer -> edit -> followup
+            calls = {}
+            local ctx2 = slash.new({ id = "2", token = "t2", data = { name = "b", options = {} } }, client)
+            ctx2:defer()
+            ctx2:reply("after defer")
+            ctx2:reply("third")
+            assert.equals("create", calls[1].kind)
+            assert.equals(5, calls[1].payload.type)
+            assert.equals("edit", calls[2].kind)
+            assert.equals("after defer", calls[2].payload.content)
+            assert.equals("followup", calls[3].kind)
+
+            -- defer(ephemeral=true) + reply(ephemeral=false) -> followup
+            calls = {}
+            local ctx3 = slash.new({ id = "3", token = "t3", data = { name = "c", options = {} } }, client)
+            ctx3:defer({ ephemeral = true })
+            ctx3:reply("public followup", { ephemeral = false })
+            assert.equals("create", calls[1].kind)
+            assert.equals(64, calls[1].payload.data.flags)
+            assert.equals("followup", calls[2].kind)
+            assert.equals("public followup", calls[2].payload.content)
+        end)
+    end)
 end)

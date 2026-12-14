@@ -122,4 +122,60 @@ describe("ComponentContext", function()
             ctx:respond("hi")
         end)
     end)
+
+
+    it("exposes author, member, guild, has_permissions, normalizes Embed/View, and supports state-aware reply", function()
+        local Embed = require("./models/embed")
+        local View = require("./ui/view")
+        local Button = require("./ui/button")
+        local permission = require("./models/permission")
+        local calls = {}
+        local client = {
+            application_id = "app1",
+            rest = {
+                create_interaction_response = function(_self, id, token, payload)
+                    table.insert(calls, { kind = "create", payload = payload })
+                end,
+                edit_interaction_response = function(_self, app_id, token, payload)
+                    table.insert(calls, { kind = "edit", payload = payload })
+                end,
+                create_followup_message = function(_self, app_id, token, payload)
+                    table.insert(calls, { kind = "followup", payload = payload })
+                end,
+            },
+        }
+        local raw = {
+            id = "10",
+            token = "tok10",
+            guild_id = "555",
+            member = {
+                user = { id = "777", username = "clicker" },
+                permissions = tostring(permission.MANAGE_GUILD),
+            },
+            data = { custom_id = "btn_1", component_type = 2 },
+        }
+        local ctx = ComponentContext.new(raw, client)
+        assert.equals(raw, ctx.interaction)
+        assert.equals("777", ctx.author.id)
+        assert.equals("555", ctx.guild.id)
+        assert.is_true(ctx:has_permissions("manage_guild"))
+        assert.is_false(ctx:has_permissions("ban_members"))
+
+        local view = View.new()
+        view:add(Button.new({ label = "Next", custom_id = "next" }))
+        ctx:reply("hello", { embeds = { Embed.new({ title = "Card" }) }, view = view })
+        ctx:reply("second")
+
+        assert.equals("create", calls[1].kind)
+        assert.equals("Card", calls[1].payload.data.embeds[1].title)
+        assert.is_table(calls[1].payload.data.components)
+        assert.equals("followup", calls[2].kind)
+
+        calls = {}
+        local ctx2 = ComponentContext.new(raw, client)
+        ctx2:defer({ with_message = true, ephemeral = true })
+        ctx2:reply("non-ephemeral", { ephemeral = false })
+        assert.equals("create", calls[1].kind)
+        assert.equals("followup", calls[2].kind)
+    end)
 end)

@@ -52,8 +52,13 @@ local function relative_searcher(name)
     end
 
     local caller = caller_path()
+    if caller then
+        caller = normalize(caller)
+    end
     local base
-    if caller and caller:match("^lib/") then
+    if caller == "init.lua" then
+        base = "."
+    elseif caller and caller:match("^lib/") then
         base = dirname(caller)
     else
         base = "lib"

@@ -1095,4 +1095,175 @@ describe("Bot", function()
             assert.equals("guild", requests[2].payload.name)
         end)
     end)
+
+
+    describe("DX improvements (Stage 1)", function()
+        it("supports table constructor with named intents and options", function()
+            local enums = require("./core/enums")
+            local bot = Bot.new({
+                intents = { "GUILDS", "GUILD_VOICE_STATES" },
+                prefix = "?",
+                owner_id = "999",
+                auto_sync_commands = false,
+                status = "dnd",
+            })
+
+            assert.equals(enums.combine_intents(enums.INTENTS.GUILDS, enums.INTENTS.GUILD_VOICE_STATES), bot.intents)
+            assert.equals("?", bot.prefix)
+            assert.equals("999", bot.owner_id)
+            assert.is_false(bot.auto_sync_commands)
+            assert.equals("dnd", bot.status)
+        end)
+
+        it("errors on unknown intent name in table constructor", function()
+            assert.has_error(function()
+                Bot.new({ intents = { "GUILDS", "NON_EXISTENT_INTENT" } })
+            end)
+        end)
+
+        it("exposes live bot.rest and passes Bot as ctx.bot across slash, component, and autocomplete", function()
+            local bot = Bot.new()
+            local rest_calls = {}
+            local fake_rest = {
+                create_interaction_response = function(_self, id, token, payload)
+                    table.insert(rest_calls, { id = id, token = token, payload = payload })
+                end,
+            }
+            bot.client = { rest = fake_rest, application_id = "app1" }
+            bot.my_service = { tag = "service-ok" }
+
+            assert.equals(fake_rest, bot.rest)
+
+            local slash_seen, comp_seen, ac_seen
+            local cmd = bot:slash_command("info", {
+                description = "Info",
+                options = { { name = "q", description = "Query", type = 3, autocomplete = true } },
+                callback = function(ctx)
+                    slash_seen = {
+                        same_bot = ctx.bot == bot,
+                        same_client = ctx.client == bot.client,
+                        service = ctx.bot.my_service.tag,
+                        rest = ctx.bot.rest,
+                    }
+                    ctx:reply("ok")
+                end,
+            })
+            cmd:set_autocomplete("q", function(ctx)
+                ac_seen = {
+                    same_bot = ctx.bot == bot,
+                    same_client = ctx.client == bot.client,
+                    service = ctx.bot.my_service.tag,
+                    rest = ctx.bot.rest,
+                }
+                return { "alpha" }
+            end)
+            bot:interaction("btn_ok", function(ctx)
+                comp_seen = {
+                    same_bot = ctx.bot == bot,
+                    same_client = ctx.client == bot.client,
+                    service = ctx.bot.my_service.tag,
+                    rest = ctx.bot.rest,
+                }
+                ctx:reply("clicked")
+            end)
+
+            bot:dispatch_interaction({
+                type = 2,
+                id = "i1",
+                token = "t1",
+                data = { name = "info", options = {} },
+            })
+            bot:dispatch_interaction({
+                type = 4,
+                id = "i2",
+                token = "t2",
+                data = { name = "info", options = { { name = "q", type = 3, value = "a", focused = true } } },
+            })
+            bot:dispatch_interaction({
+                type = 3,
+                id = "i3",
+                token = "t3",
+                data = { custom_id = "btn_ok", component_type = 2 },
+            })
+
+            assert.is_true(slash_seen.same_bot)
+            assert.is_true(slash_seen.same_client)
+            assert.equals("service-ok", slash_seen.service)
+            assert.equals(fake_rest, slash_seen.rest)
+
+            assert.is_true(ac_seen.same_bot)
+            assert.is_true(ac_seen.same_client)
+            assert.equals("service-ok", ac_seen.service)
+            assert.equals(fake_rest, ac_seen.rest)
+
+            assert.is_true(comp_seen.same_bot)
+            assert.is_true(comp_seen.same_client)
+            assert.equals("service-ok", comp_seen.service)
+            assert.equals(fake_rest, comp_seen.rest)
+            assert.equals(3, #rest_calls)
+        end)
+
+        it("matches wildcard patterns in bot:interaction and bot:add_modal with exact match priority", function()
+            local bot = Bot.new()
+            local calls = {}
+
+            bot:interaction("solve:exact", function(ctx)
+                table.insert(calls, { kind = "exact", id = ctx.custom_id, match = ctx.match })
+            end)
+            bot:interaction("solve:*", function(ctx, id)
+                table.insert(calls, { kind = "wildcard", id = id, match = ctx.match, matches = ctx.matches })
+            end)
+            bot:interaction("ticket:*:*", function(ctx, ticket_id, action)
+                table.insert(calls, { kind = "multi", ticket_id = ticket_id, action = action, matches = ctx.matches })
+            end)
+            bot:add_modal("bug:*", function(ctx, issue_id)
+                table.insert(calls, { kind = "modal", issue_id = issue_id, match = ctx.match })
+            end)
+
+            assert.is_true(bot:dispatch_interaction({ type = 3, id = "1", token = "t", data = { custom_id = "solve:exact" } }))
+            assert.is_true(bot:dispatch_interaction({ type = 3, id = "2", token = "t", data = { custom_id = "solve:42" } }))
+            assert.is_true(bot:dispatch_interaction({ type = 3, id = "3", token = "t", data = { custom_id = "ticket:99:close" } }))
+            assert.is_true(bot:dispatch_interaction({ type = 5, id = "4", token = "t", data = { custom_id = "bug:101" } }))
+            assert.is_false(bot:dispatch_interaction({ type = 3, id = "5", token = "t", data = { custom_id = "" } }))
+            assert.is_false(bot:dispatch_interaction({ type = 3, id = "6", token = "t", data = {} }))
+
+            assert.equals("exact", calls[1].kind)
+            assert.is_nil(calls[1].match)
+
+            assert.equals("wildcard", calls[2].kind)
+            assert.equals("42", calls[2].id)
+            assert.equals("42", calls[2].match)
+            assert.same({ "42" }, calls[2].matches)
+
+            assert.equals("multi", calls[3].kind)
+            assert.equals("99", calls[3].ticket_id)
+            assert.equals("close", calls[3].action)
+            assert.same({ "99", "close" }, calls[3].matches)
+
+            assert.equals("modal", calls[4].kind)
+            assert.equals("101", calls[4].issue_id)
+            assert.equals("101", calls[4].match)
+        end)
+
+        it("exports expected modules and Permissions constants from init.lua", function()
+            local discord = require("init")
+            assert.is_table(discord.Bot)
+            assert.is_table(discord.Cog)
+            assert.is_table(discord.Embed)
+            assert.is_table(discord.SlashGroup)
+            assert.is_table(discord.checks)
+            assert.is_table(discord.cooldown)
+            assert.is_table(discord.tasks)
+            assert.is_table(discord.pages)
+            assert.equals(32, discord.Permissions.MANAGE_GUILD)
+            assert.equals(8, discord.Permissions.ADMINISTRATOR)
+            assert.is_table(discord.ui.View)
+            assert.is_table(discord.ui.Button)
+            assert.is_table(discord.ui.Select)
+            assert.is_table(discord.ui.Modal)
+            assert.is_table(discord.ui.FileUpload)
+            assert.is_table(discord.ui.Container)
+            assert.is_table(discord.ui.Label)
+        end)
+    end)
 end)

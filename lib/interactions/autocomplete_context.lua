@@ -2,9 +2,9 @@
 -- Autocomplete context, contract mirrors pycord discord.AutocompleteContext.
 --
 -- Public Contract:
---   AutocompleteContext.new(interaction, client, focused_name) -> ctx
+--   AutocompleteContext.new(interaction, bot_or_client, focused_name, command) -> ctx
 --     interaction: raw APPLICATION_COMMAND_AUTOCOMPLETE interaction payload
---     client: Client instance (available as ctx.bot / ctx.interaction.client)
+--     bot_or_client: Bot or Client instance (available as ctx.bot / ctx.client)
 --     focused_name: string, the name of the option currently being typed
 --
 --   ctx.value -> string or number or nil
@@ -22,12 +22,25 @@
 --   ctx.interaction -> table
 --     The raw interaction payload.
 --
---   ctx.bot -> Client
---     The client instance, mirrors pycord's ctx.interaction.client shortcut.
+--   ctx.bot -> Bot or Client
+--     The Bot instance (or Client when constructed directly with a Client).
+--
+--   ctx.client -> Client or nil
+--     The underlying Client instance.
 
 local class = require("../core/class")
 
 local AutocompleteContext = class("AutocompleteContext")
+
+local function resolve_bot_and_client(bot_or_client)
+    if type(bot_or_client) ~= "table" then
+        return bot_or_client, nil
+    end
+    if rawget(bot_or_client, "client") ~= nil or type(bot_or_client.dispatch_interaction) == "function" then
+        return bot_or_client, rawget(bot_or_client, "client")
+    end
+    return bot_or_client, bot_or_client
+end
 
 -- Flattens interaction.data.options into a plain name -> value table,
 -- recursing into subcommand/subcommand group option nodes (types 1 and 2)
@@ -45,11 +58,13 @@ local function flatten_options(options, into)
     return into
 end
 
-function AutocompleteContext.new(interaction, client, focused_name, command)
+function AutocompleteContext.new(interaction, bot_or_client, focused_name, command)
     local self = setmetatable({}, AutocompleteContext)
+    local bot, client = resolve_bot_and_client(bot_or_client)
 
     self.interaction = interaction
-    self.bot = client
+    self.bot = bot
+    self.client = client
     self.command = command
 
     local data = interaction and interaction.data or {}
@@ -61,7 +76,8 @@ function AutocompleteContext.new(interaction, client, focused_name, command)
 end
 
 function AutocompleteContext:respond(choices)
-    if not self.bot or not self.bot.rest then
+    local rest = (self.bot and self.bot.rest) or (self.client and self.client.rest)
+    if not rest then
         error("AutocompleteContext has no rest client attached, cannot respond", 0)
     end
     local formatted = {}
@@ -76,7 +92,7 @@ function AutocompleteContext:respond(choices)
         end
     end
     self._responded = true
-    return self.bot.rest:create_interaction_response(
+    return rest:create_interaction_response(
         self.interaction.id,
         self.interaction.token,
         {

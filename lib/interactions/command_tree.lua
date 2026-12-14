@@ -222,7 +222,7 @@ end
 -- a plain command as well as one fired from inside a SlashCommandGroup
 -- subcommand or subgroup subcommand, walking the same SUB_COMMAND (1) /
 -- SUB_COMMAND_GROUP (2) nesting that resolve() does for real invocations.
-function CommandTree:dispatch_autocomplete(interaction, client)
+function CommandTree:dispatch_autocomplete(interaction, bot_or_client)
     local data = interaction and interaction.data
     if not data or not data.options then
         return false
@@ -264,9 +264,10 @@ function CommandTree:dispatch_autocomplete(interaction, client)
     end
 
     local AutocompleteContext = require("./autocomplete_context")
-    local ctx = AutocompleteContext.new(interaction, client, focused.name, cmd)
+    local ctx = AutocompleteContext.new(interaction, bot_or_client, focused.name, cmd)
     local result = callback(ctx)
-    if not ctx._responded and type(result) == "table" and client and client.rest then
+    local rest = (ctx.bot and ctx.bot.rest) or (ctx.client and ctx.client.rest)
+    if not ctx._responded and type(result) == "table" and rest then
         ctx:respond(result)
     end
     return true

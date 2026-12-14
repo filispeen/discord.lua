@@ -2,7 +2,7 @@
 -- Package entrypoint for discord.lua, resolved by require("./discord/lua").
 --
 -- Public Contract:
---   Bot(intents, ratelimiter) -> Bot
+--   Bot(intents_or_opts, ratelimiter) -> Bot
 --     Calling the module directly constructs a Bot instance, matching the
 --     README/examples convention: local client = Bot()
 --     The token is not passed here; it is passed to client:run(token).
@@ -45,11 +45,19 @@ if os.getenv("DISCORD_LUA_AUTO_INSTALL") == "1" and bundle_missing() then
 end
 
 local Bot = require("./lib/commands/bot")
+local Cog = require("./lib/commands/cog")
 local enums = require("./lib/core/enums")
 
 local M = {
     Bot = Bot,
     enums = enums,
+    Cog = Cog,
+    Embed = require("./lib/models/embed"),
+    SlashGroup = require("./lib/interactions/slash_command_group"),
+    checks = require("./lib/commands/checks"),
+    cooldown = require("./lib/commands/cooldown"),
+    tasks = require("./lib/ext/tasks"),
+    pages = require("./lib/ext/pages/paginator"),
     Asset = require("./lib/models/asset"),
     Colour = require("./lib/models/colour").Colour,
     Color = require("./lib/models/colour").Color,
@@ -58,12 +66,24 @@ local M = {
     Flags = require("./lib/models/flags"),
     Permissions = require("./lib/models/permission").Permissions,
     ui = {
+        View = require("./lib/ui/view"),
         ActionRow = require("./lib/ui/action_row"),
+        Button = require("./lib/ui/button"),
+        Select = require("./lib/ui/select"),
+        Modal = require("./lib/ui/modal"),
+        InputText = require("./lib/ui/input_text"),
         Checkbox = require("./lib/ui/checkbox"),
         CheckboxGroup = require("./lib/ui/checkbox_group"),
         RadioGroup = require("./lib/ui/radio_group"),
-        InputText = require("./lib/ui/input_text"),
         File = require("./lib/ui/file"),
+        FileUpload = require("./lib/ui/file_upload"),
+        Container = require("./lib/ui/container"),
+        Section = require("./lib/ui/section"),
+        TextDisplay = require("./lib/ui/text_display"),
+        Thumbnail = require("./lib/ui/thumbnail"),
+        Separator = require("./lib/ui/separator"),
+        MediaGallery = require("./lib/ui/media_gallery"),
+        Label = require("./lib/ui/label"),
     },
 }
 

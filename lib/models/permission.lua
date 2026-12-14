@@ -34,9 +34,63 @@ M.SEND_INTEGRATIONS = M.USE_EXTERNAL_EMOJIS
 M.USE_SLASH_COMMANDS = M.USE_APPLICATION_COMMANDS
 M.band, M.bor, M.bnot = bitwise.band, bitwise.bor, bitwise.bnot
 
+local aliases = {
+    MANAGE_EMOJIS = M.MANAGE_EMOJIS,
+    SEND_EMBEDDED_MESSAGES = M.SEND_EMBEDDED_MESSAGES,
+    SEND_INTEGRATIONS = M.SEND_INTEGRATIONS,
+    USE_SLASH_COMMANDS = M.USE_SLASH_COMMANDS,
+}
+
+local function lookup_flag(perm)
+    if type(perm) == "number" then
+        return perm
+    end
+    if type(perm) == "string" then
+        local upper = perm:upper()
+        local flag = constants[upper] or aliases[upper]
+        if flag then
+            return flag
+        end
+        error("Unknown permission: " .. tostring(perm), 0)
+    end
+    error("Invalid permission: " .. tostring(perm), 0)
+end
+
+function M.resolve_permission(perm)
+    if perm == nil then
+        return 0
+    end
+    if type(perm) == "table" then
+        if perm.value ~= nil then
+            return tonumber(perm.value) or 0
+        end
+        local combined = 0
+        for _, item in ipairs(perm) do
+            combined = M.bor(combined, lookup_flag(item))
+        end
+        return combined
+    end
+    return lookup_flag(perm)
+end
+
 function M.has_permission(permissions, required)
     local value = type(permissions) == "table" and permissions.value or permissions
     return M.band(value, required) == required
+end
+
+function M.check_permissions(member_permissions, required)
+    local required_bits = M.resolve_permission(required)
+    if member_permissions == nil then
+        return false
+    end
+    local value = type(member_permissions) == "table" and member_permissions.value or tonumber(member_permissions)
+    if value == nil then
+        return false
+    end
+    if M.has_permission(value, M.ADMINISTRATOR) then
+        return true
+    end
+    return M.has_permission(value, required_bits)
 end
 
 function M.add_permission(permissions, perm) return M.bor(permissions, perm) end
@@ -44,6 +98,9 @@ function M.remove_permission(permissions, perm) return M.band(permissions, M.bno
 function M.check_administrator(permissions) return M.has_permission(permissions, M.ADMINISTRATOR) end
 
 local Permissions = class("Permissions")
+
+for name, value in pairs(constants) do Permissions[name] = value end
+for name, value in pairs(aliases) do Permissions[name] = value end
 
 function Permissions.new(value, opts)
     if type(value) == "table" and opts == nil then opts, value = value, 0 end
@@ -62,13 +119,13 @@ function Permissions.all()
 end
 
 function Permissions:has(permission)
-    local flag = type(permission) == "string" and constants[permission:upper()] or permission
+    local flag = type(permission) == "string" and (constants[permission:upper()] or aliases[permission:upper()]) or permission
     if not flag then error("unknown permission", 0) end
     return M.has_permission(self.value, flag)
 end
 
 function Permissions:set(permission, enabled)
-    local flag = type(permission) == "string" and constants[permission:upper()] or permission
+    local flag = type(permission) == "string" and (constants[permission:upper()] or aliases[permission:upper()]) or permission
     if not flag then error("unknown permission", 0) end
     self.value = enabled == false and M.remove_permission(self.value, flag) or M.add_permission(self.value, flag)
     return self

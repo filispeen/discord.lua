@@ -5,7 +5,7 @@
 -- component is attached to, or deferring.
 --
 -- Public Contract:
---   ComponentContext.new(interaction, client) -> ComponentContext
+--   ComponentContext.new(interaction, bot_or_client) -> ComponentContext
 --     Wraps a raw MESSAGE_COMPONENT interaction payload. All fields from
 --     the raw interaction (message, member, guild_id, etc) are copied
 --     onto the context. custom_id, component_type and values are hoisted
@@ -24,11 +24,35 @@
 --     Acknowledges the interaction without a visible response yet
 --     (type 6, DEFERRED_UPDATE_MESSAGE unless opts.with_message is set,
 --     which uses type 5, DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE).
+--
+--   ComponentContext:reply(content, opts) -> Response
+--     State-aware reply matching SlashCommandContext:reply.
 
 local class = require("../core/class")
 local bitwise = require("../core/bitwise")
+local permission = require("../models/permission")
 
 local ComponentContext = class("ComponentContext")
+
+local function resolve_bot_and_client(bot_or_client)
+    if type(bot_or_client) ~= "table" then
+        return bot_or_client, nil
+    end
+    if rawget(bot_or_client, "client") ~= nil or type(bot_or_client.dispatch_interaction) == "function" then
+        return bot_or_client, rawget(bot_or_client, "client")
+    end
+    return bot_or_client, bot_or_client
+end
+
+local function resolve_rest(self)
+    return (self.bot and self.bot.rest) or (self.client and self.client.rest)
+end
+
+local function resolve_application_id(self)
+    return self.application_id
+        or (self.client and self.client.application_id)
+        or (self.bot and self.bot.application_id)
+end
 
 local function collect_component_values(components, into)
     for _, comp in ipairs(components or {}) do
@@ -50,16 +74,28 @@ local function collect_component_values(components, into)
     end
 end
 
-function ComponentContext.new(interaction, client)
+function ComponentContext.new(interaction, bot_or_client)
     local self = {}
     for key, value in pairs(interaction) do
         self[key] = value
     end
     setmetatable(self, { __index = ComponentContext })
 
-    self.bot = client
+    local bot, client = resolve_bot_and_client(bot_or_client)
+
+    self.interaction = interaction
+    self.bot = bot
+    self.client = client
+    self.author = interaction.user or (interaction.member and interaction.member.user) or nil
+    self.member = interaction.member
+    self.member_permissions = interaction.member and interaction.member.permissions or nil
+    if self.guild == nil and interaction.guild_id then
+        self.guild = { id = interaction.guild_id }
+    end
     self.interaction_id = interaction.id
     self.interaction_token = interaction.token
+    self._response_state = "initial"
+    self._deferred_ephemeral = false
 
     -- Discord nests custom_id and component_type inside interaction.data,
     -- never on the interaction's top level; hoist them here so callback
@@ -78,8 +114,8 @@ function ComponentContext.new(interaction, client)
     return self
 end
 
-local function resolve_application_id(self)
-    return self.application_id or (self.bot and self.bot.application_id)
+function ComponentContext:has_permissions(perm)
+    return permission.check_permissions(self.member_permissions, perm)
 end
 
 local function normalize_allowed_mentions(allowed_mentions)
@@ -87,6 +123,24 @@ local function normalize_allowed_mentions(allowed_mentions)
         return allowed_mentions:to_dict()
     end
     return allowed_mentions
+end
+
+local function normalize_embeds(embeds)
+    if type(embeds) ~= "table" then
+        return embeds
+    end
+    local out = {}
+    for i, embed in ipairs(embeds) do
+        out[i] = (type(embed) == "table" and type(embed.to_dict) == "function") and embed:to_dict() or embed
+    end
+    return out
+end
+
+local function normalize_components(components, view)
+    if view and type(view.to_components) == "function" then
+        return view:to_components()
+    end
+    return components
 end
 
 local function build_message_data(content, opts)
@@ -102,10 +156,11 @@ local function build_message_data(content, opts)
         data.tts = opts.tts
     end
     if opts.embeds then
-        data.embeds = opts.embeds
+        data.embeds = normalize_embeds(opts.embeds)
     end
-    if opts.components then
-        data.components = opts.components
+    local components = normalize_components(opts.components, opts.view)
+    if components then
+        data.components = components
     end
     if opts.allowed_mentions then
         data.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
@@ -121,7 +176,8 @@ local function build_message_data(content, opts)
 end
 
 function ComponentContext:respond(content, opts)
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("ComponentContext has no rest client attached, cannot respond", 0)
     end
 
@@ -131,16 +187,19 @@ function ComponentContext:respond(content, opts)
         data = build_message_data(content, opts),
     }
 
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         payload,
         opts.files
     )
+    self._response_state = "responded"
+    return res
 end
 
 function ComponentContext:update(content, opts)
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("ComponentContext has no rest client attached, cannot update", 0)
     end
 
@@ -150,25 +209,29 @@ function ComponentContext:update(content, opts)
         data = build_message_data(content, opts),
     }
 
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         payload,
         opts.files
     )
+    self._response_state = "responded"
+    return res
 end
 
 function ComponentContext:defer(opts)
     opts = opts or {}
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("ComponentContext has no rest client attached, cannot defer", 0)
     end
 
     local response_type = 6 -- DEFERRED_UPDATE_MESSAGE
     local data
+    local flags = nil
     if opts.with_message then
         response_type = 5 -- DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE
-        local flags = opts.flags
+        flags = opts.flags
         if opts.ephemeral then
             flags = bitwise.bor(flags or 0, 64)
         end
@@ -177,34 +240,65 @@ function ComponentContext:defer(opts)
         end
     end
 
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         { type = response_type, data = data }
     )
+    self._response_state = opts.with_message and "deferred" or "deferred_update"
+    self._deferred_ephemeral = opts.with_message == true and flags ~= nil and bitwise.band(flags, 64) == 64
+    return res
+end
+
+function ComponentContext:reply(content, opts)
+    if self._response_state == "initial" then
+        return self:respond(content, opts)
+    end
+    if self._response_state == "deferred" then
+        if self._deferred_ephemeral and opts and opts.ephemeral == false then
+            local res = self:send_followup(content, opts)
+            self._response_state = "responded"
+            return res
+        end
+        local res = self:edit(content, opts)
+        self._response_state = "responded"
+        return res
+    end
+    if self._response_state == "deferred_update" then
+        local res = self:send_followup(content, opts)
+        self._response_state = "responded"
+        return res
+    end
+    return self:send_followup(content, opts)
 end
 
 function ComponentContext:edit(content, opts)
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("ComponentContext has no rest client attached, cannot edit", 0)
     end
     opts = opts or {}
     local payload = build_message_data(content, opts)
-    return self.bot.rest:edit_interaction_response(
+    local res = rest:edit_interaction_response(
         resolve_application_id(self),
         self.interaction_token,
         payload,
         opts.files
     )
+    if self._response_state == "deferred" or self._response_state == "deferred_update" then
+        self._response_state = "responded"
+    end
+    return res
 end
 
 function ComponentContext:send_followup(content, opts)
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("ComponentContext has no rest client attached, cannot send followup", 0)
     end
     opts = opts or {}
     local payload = build_message_data(content, opts)
-    return self.bot.rest:create_followup_message(
+    return rest:create_followup_message(
         resolve_application_id(self),
         self.interaction_token,
         payload,
@@ -213,15 +307,18 @@ function ComponentContext:send_followup(content, opts)
 end
 
 function ComponentContext:send_modal(modal)
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("ComponentContext has no rest client attached, cannot send modal", 0)
     end
     local data = modal.to_component and modal:to_component() or modal
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         { type = 9, data = data }
     )
+    self._response_state = "responded"
+    return res
 end
 
 return ComponentContext

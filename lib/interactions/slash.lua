@@ -2,7 +2,7 @@
 -- Slash command context for application commands
 --
 -- Public Contract:
---   SlashCommandContext.new(interaction, client, context_class) -> SlashCommandContext
+--   SlashCommandContext.new(interaction, bot_or_client, context_class) -> SlashCommandContext
 --     context_class: optional table to use as the context's metatable
 --     __index instead of M.SlashCommandContext, for custom context
 --     subclasses (see Bot:get_application_context). Should set its own
@@ -15,6 +15,12 @@
 --     Interaction author. Built from interaction.member.user for guild
 --     interactions, interaction.user for DMs (Discord only ever sends one
 --     of the two).
+--
+--   SlashCommandContext:member -> table or nil
+--     Raw interaction.member payload for guild interactions, nil for DMs.
+--
+--   SlashCommandContext:member_permissions -> string or number or nil
+--     Permissions bitfield string/number from interaction.member.permissions.
 --
 --   SlashCommandContext:guild -> table or nil
 --     Minimal { id = ... } table built from interaction.guild_id, since
@@ -33,18 +39,44 @@
 --   SlashCommandContext:options -> table
 --     Command options (choices, autocomplete results).
 --
---   SlashCommandContext:bot -> Client
---     Client instance.
+--   SlashCommandContext:bot -> Bot or Client
+--     Bot instance (or Client when constructed directly with a Client).
 --
---   SlashCommandContext:reply(message, options) -> Response
---     Reply to the interaction.
+--   SlashCommandContext:client -> Client or nil
+--     Underlying Client instance.
+--
+--   SlashCommandContext:reply(content, opts) -> Response
+--     State-aware reply: responds initially, edits after defer (or sends
+--     a followup when switching from ephemeral defer to non-ephemeral),
+--     and sends a followup once already responded.
 
 local bitwise = require("../core/bitwise")
+local permission = require("../models/permission")
 
 local M = {}
 
+local function resolve_bot_and_client(bot_or_client)
+    if type(bot_or_client) ~= "table" then
+        return bot_or_client, nil
+    end
+    if rawget(bot_or_client, "client") ~= nil or type(bot_or_client.dispatch_interaction) == "function" then
+        return bot_or_client, rawget(bot_or_client, "client")
+    end
+    return bot_or_client, bot_or_client
+end
+
+local function resolve_rest(self)
+    return (self.bot and self.bot.rest) or (self.client and self.client.rest)
+end
+
+local function resolve_http(self)
+    return (self.client and self.client.http) or (self.bot and self.bot.http)
+end
+
 local function resolve_application_id(self)
-    return self.application_id or (self.bot and self.bot.application_id)
+    return self.application_id
+        or (self.client and self.client.application_id)
+        or (self.bot and self.bot.application_id)
 end
 
 local function normalize_allowed_mentions(allowed_mentions)
@@ -75,47 +107,49 @@ end
 -- SlashCommandContext class
 M.SlashCommandContext = {
     author = nil,
+    member = nil,
+    member_permissions = nil,
     guild = nil,
     channel = nil,
     message = nil,
     args = {},
     options = {},
     bot = nil,
+    client = nil,
+    interaction = nil,
 }
 
 -- Create a new context
-function M.new(interaction, client, context_class)
-    -- Discord only ever sends one of interaction.user or
-    -- interaction.member.user, never both: interaction.user is set for
-    -- DM interactions, interaction.member.user for guild interactions.
-    -- Falling back to interaction.user alone left ctx.author nil for
-    -- every real guild invocation.
+function M.new(interaction, bot_or_client, context_class)
     local author = interaction.user
     if not author and interaction.member then
         author = interaction.member.user
     end
 
-    -- Discord's interaction payload does not include a full guild
-    -- object, only interaction.guild_id (a snowflake string), so ctx.guild
-    -- is built as a minimal { id = ... } table rather than left as the
-    -- always-nil interaction.guild field. nil for DMs, matching the
-    -- documented "Guild or nil" contract.
     local guild = nil
     if interaction.guild_id then
         guild = { id = interaction.guild_id }
     end
 
+    local bot, client = resolve_bot_and_client(bot_or_client)
+
     local ctx = {
+        interaction = interaction,
         author = author,
+        member = interaction.member,
+        member_permissions = interaction.member and interaction.member.permissions or nil,
         guild = guild,
         channel = interaction.channel,
         message = interaction.message,
         args = {},
         options = {},
-        bot = client,
+        bot = bot,
+        client = client,
         application_id = interaction.application_id,
         interaction_id = interaction.id,
         interaction_token = interaction.token,
+        _response_state = "initial",
+        _deferred_ephemeral = false,
     }
     setmetatable(ctx, {
         __index = context_class or M.SlashCommandContext
@@ -153,6 +187,10 @@ function M.new(interaction, client, context_class)
     end
 
     return ctx
+end
+
+function M.SlashCommandContext:has_permissions(perm)
+    return permission.check_permissions(self.member_permissions, perm)
 end
 
 -- Parse an option. resolved is interaction.data.resolved, needed to look
@@ -273,7 +311,8 @@ end
 -- 3 second interaction window; after that use ctx:edit instead.
 function M.SlashCommandContext:respond(content, opts)
     opts = opts or {}
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("SlashCommandContext has no rest client attached, cannot respond", 0)
     end
 
@@ -315,23 +354,41 @@ function M.SlashCommandContext:respond(content, opts)
     }
 
     local req_opts = opts.with_response and { with_response = true } or nil
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         payload,
         files,
         req_opts
     )
+    self._response_state = "responded"
+    return res
 end
 
--- Alias for respond, for familiarity with Message:reply.
+-- State-aware reply helper: responds initially, edits after defer (or sends
+-- a followup if switching from ephemeral defer to non-ephemeral), and sends
+-- a followup after already responded.
 function M.SlashCommandContext:reply(content, opts)
-    return self:respond(content, opts)
+    if self._response_state == "initial" then
+        return self:respond(content, opts)
+    end
+    if self._response_state == "deferred" then
+        if self._deferred_ephemeral and opts and opts.ephemeral == false then
+            local res = self:send_followup(content, opts)
+            self._response_state = "responded"
+            return res
+        end
+        local res = self:edit(content, opts)
+        self._response_state = "responded"
+        return res
+    end
+    return self:send_followup(content, opts)
 end
 
 function M.SlashCommandContext:defer(opts)
     opts = opts or {}
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("SlashCommandContext has no rest client attached, cannot defer", 0)
     end
     local flags = opts.flags
@@ -343,31 +400,38 @@ function M.SlashCommandContext:defer(opts)
         payload.data = { flags = flags }
     end
     local req_opts = opts.with_response and { with_response = true } or nil
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         payload,
         nil,
         req_opts
     )
+    self._response_state = "deferred"
+    self._deferred_ephemeral = flags ~= nil and bitwise.band(flags, 64) == 64
+    return res
 end
 
 function M.SlashCommandContext:send_modal(modal)
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("SlashCommandContext has no rest client attached, cannot send modal", 0)
     end
     local data = modal.to_component and modal:to_component() or modal
-    return self.bot.rest:create_interaction_response(
+    local res = rest:create_interaction_response(
         self.interaction_id,
         self.interaction_token,
         { type = 9, data = data }
     )
+    self._response_state = "responded"
+    return res
 end
 
 -- Edits the original interaction response, mirrors pycord's ctx.edit.
 function M.SlashCommandContext:edit(content, opts)
     opts = opts or {}
-    if not self.bot or not self.bot.rest then
+    local rest = resolve_rest(self)
+    if not rest then
         error("SlashCommandContext has no rest client attached, cannot edit", 0)
     end
 
@@ -394,12 +458,16 @@ function M.SlashCommandContext:edit(content, opts)
         local Multipart = require("../http/multipart")
         payload = Multipart.with_attachments(payload, files)
     end
-    return self.bot.rest:edit_interaction_response(
+    local res = rest:edit_interaction_response(
         resolve_application_id(self),
         self.interaction_token,
         payload,
         files
     )
+    if self._response_state == "deferred" then
+        self._response_state = "responded"
+    end
+    return res
 end
 
 local function followup_payload(content, opts)
@@ -449,36 +517,42 @@ end
 
 function M.SlashCommandContext:original_response()
     local Message = require("../models/message")
-    local data = self.bot.rest:get_original_interaction_response(resolve_application_id(self), self.interaction_token)
-    return Message.new(data, self.bot.http)
+    local rest = resolve_rest(self)
+    local data = rest:get_original_interaction_response(resolve_application_id(self), self.interaction_token)
+    return Message.new(data, resolve_http(self))
 end
 
 function M.SlashCommandContext:delete_original_response()
-    return self.bot.rest:delete_original_interaction_response(resolve_application_id(self), self.interaction_token)
+    local rest = resolve_rest(self)
+    return rest:delete_original_interaction_response(resolve_application_id(self), self.interaction_token)
 end
 
 function M.SlashCommandContext:send_followup(content, opts)
     local Message = require("../models/message")
+    local rest = resolve_rest(self)
     local payload, files = followup_payload(content, opts)
-    local data = self.bot.rest:create_followup_message(resolve_application_id(self), self.interaction_token, payload, files)
-    return Message.new(data, self.bot.http)
+    local data = rest:create_followup_message(resolve_application_id(self), self.interaction_token, payload, files)
+    return Message.new(data, resolve_http(self))
 end
 
 function M.SlashCommandContext:fetch_followup(message_id)
     local Message = require("../models/message")
-    local data = self.bot.rest:get_followup_message(resolve_application_id(self), self.interaction_token, message_id)
-    return Message.new(data, self.bot.http)
+    local rest = resolve_rest(self)
+    local data = rest:get_followup_message(resolve_application_id(self), self.interaction_token, message_id)
+    return Message.new(data, resolve_http(self))
 end
 
 function M.SlashCommandContext:edit_followup(message_id, content, opts)
     local Message = require("../models/message")
+    local rest = resolve_rest(self)
     local payload, files = followup_payload(content, opts)
-    local data = self.bot.rest:edit_followup_message(resolve_application_id(self), self.interaction_token, message_id, payload, files)
-    return Message.new(data, self.bot.http)
+    local data = rest:edit_followup_message(resolve_application_id(self), self.interaction_token, message_id, payload, files)
+    return Message.new(data, resolve_http(self))
 end
 
 function M.SlashCommandContext:delete_followup(message_id)
-    return self.bot.rest:delete_followup_message(resolve_application_id(self), self.interaction_token, message_id)
+    local rest = resolve_rest(self)
+    return rest:delete_followup_message(resolve_application_id(self), self.interaction_token, message_id)
 end
 
 return M

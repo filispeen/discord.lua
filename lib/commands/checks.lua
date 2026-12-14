@@ -123,6 +123,27 @@ function M.guild(guild_id, _func)
     end)
 end
 
+-- Guild-only check
+function M.guild_only()
+    return M.Check("guild_only", function(ctx)
+        return extract_id_from_guild(ctx) ~= nil
+    end)
+end
+
+-- Permission check (accepts permission name, numeric bitmask, or array)
+function M.has_permissions(perm)
+    return M.Check("has_permissions", function(ctx)
+        if type(ctx.has_permissions) == "function" then
+            return ctx:has_permissions(perm)
+        end
+        local member_perms = ctx.member_permissions or (ctx.member and ctx.member.permissions)
+        if member_perms ~= nil then
+            return permission.check_permissions(member_perms, perm)
+        end
+        return false
+    end)
+end
+
 -- Bot check
 function M.bot(_func)
     return M.Check("bot", function(ctx)

@@ -6,6 +6,8 @@ local Embed = require("../models/embed")
 local CommandTree = require("../interactions/command_tree")
 local uv = require("../core/luv_compat")
 local event_dispatch = require("../core/event_dispatch")
+local enums = require("../core/enums")
+local unpack = rawget(table, "unpack") or unpack
 
 local Bot = class('Bot')
 
@@ -22,21 +24,126 @@ end
 -- except "user", which reads live from self.client.user (set once the
 -- READY payload arrives) so bot.user works the same way pycord's
 -- Bot.user does, without needing to copy/sync the value on every ready.
+local function resolve_intents_option(value)
+    if value == nil or type(value) == "number" then
+        return value
+    end
+    if type(value) == "table" then
+        local bits = {}
+        for _, entry in ipairs(value) do
+            if type(entry) == "number" then
+                table.insert(bits, entry)
+            elseif type(entry) == "string" then
+                local flag = enums.INTENTS[entry:upper()]
+                if not flag then
+                    error("Unknown intent: " .. tostring(entry), 0)
+                end
+                table.insert(bits, flag)
+            else
+                error("Invalid intent entry: " .. tostring(entry), 0)
+            end
+        end
+        if #bits == 0 then
+            return 0
+        end
+        return enums.combine_intents(unpack(bits))
+    end
+    error("Bot.new(opts) expects opts.intents to be a number or array of intent names", 0)
+end
+
+local function compile_wildcard_pattern(pattern)
+    local parts = {}
+    local pos = 1
+    while true do
+        local star = pattern:find("*", pos, true)
+        if not star then
+            local literal = pattern:sub(pos):gsub("([%(%)%.%%%+%-%?%[%]%^%$])", "%%%1")
+            table.insert(parts, literal)
+            break
+        end
+        local literal = pattern:sub(pos, star - 1):gsub("([%(%)%.%%%+%-%?%[%]%^%$])", "%%%1")
+        table.insert(parts, literal)
+        table.insert(parts, "(.-)")
+        pos = star + 1
+    end
+    return "^" .. table.concat(parts) .. "$"
+end
+
+local function match_pattern_entry(entries, custom_id, is_active)
+    for _, entry in ipairs(entries or {}) do
+        if not is_active or is_active(entry) then
+            local captures = { string.match(custom_id, entry.lua_pattern) }
+            if #captures > 0 then
+                return entry, captures
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function remove_pattern_entry(entries, pattern)
+    for i = #entries, 1, -1 do
+        if entries[i].pattern == pattern then
+            table.remove(entries, i)
+        end
+    end
+end
+
+local function upsert_pattern_entry(entries, pattern, fields)
+    local entry = {
+        pattern = pattern,
+        lua_pattern = compile_wildcard_pattern(pattern),
+    }
+    for k, v in pairs(fields) do
+        entry[k] = v
+    end
+    for i, existing in ipairs(entries) do
+        if existing.pattern == pattern then
+            entries[i] = entry
+            return entry
+        end
+    end
+    table.insert(entries, entry)
+    return entry
+end
+
 local function bot_index(instance, key)
     if key == "user" then
         local client = rawget(instance, "client")
         return client and client.user or nil
     end
+    if key == "rest" then
+        local client = rawget(instance, "client")
+        return client and client.rest or nil
+    end
+    if key == "application_id" then
+        local client = rawget(instance, "client")
+        return client and client.application_id or nil
+    end
     return Bot[key]
 end
 
 function Bot.new(intents, ratelimiter)
-    if intents ~= nil and type(intents) ~= "number" then
-        error("Bot.new(intents, ratelimiter) expects a numeric intents bitfield; pass the token to run(token)", 0)
+    local opts = nil
+    if type(intents) == "table" then
+        opts = intents
+        if ratelimiter ~= nil and type(ratelimiter) ~= "table" then
+            error("Bot.new(intents, ratelimiter) expects a ratelimiter table", 0)
+        end
+        if opts.ratelimiter ~= nil and type(opts.ratelimiter) ~= "table" then
+            error("Bot.new(opts) expects opts.ratelimiter to be a table", 0)
+        end
+        intents = resolve_intents_option(opts.intents)
+        ratelimiter = opts.ratelimiter or ratelimiter
+    else
+        if intents ~= nil and type(intents) ~= "number" then
+            error("Bot.new(intents, ratelimiter) expects a numeric intents bitfield; pass the token to run(token)", 0)
+        end
+        if ratelimiter ~= nil and type(ratelimiter) ~= "table" then
+            error("Bot.new(intents, ratelimiter) expects a ratelimiter table", 0)
+        end
     end
-    if ratelimiter ~= nil and type(ratelimiter) ~= "table" then
-        error("Bot.new(intents, ratelimiter) expects a ratelimiter table", 0)
-    end
+
     local self = setmetatable({}, { __index = bot_index })
     self.ratelimiter = ratelimiter or {}
     self.intents = intents
@@ -53,7 +160,9 @@ function Bot.new(intents, ratelimiter)
     self.command_tree = CommandTree.new(nil)
     self.components = {}
     self.modals = {}
+    self.modal_patterns = {}
     self.interactions = {}
+    self.interaction_patterns = {}
     self.client = nil
     self.auto_sync_commands = true
     self.context_class = nil
@@ -65,6 +174,13 @@ function Bot.new(intents, ratelimiter)
     -- Bot:change_presence for live updates after connecting.
     self.status = nil
     self.activity = nil
+    if opts then
+        if opts.prefix ~= nil then self.prefix = opts.prefix end
+        if opts.owner_id ~= nil then self.owner_id = opts.owner_id end
+        if opts.auto_sync_commands ~= nil then self.auto_sync_commands = opts.auto_sync_commands end
+        if opts.status ~= nil then self.status = opts.status end
+        if opts.activity ~= nil then self.activity = opts.activity end
+    end
     return self
 end
 
@@ -239,6 +355,9 @@ end
 -- bot:interaction/bot:component callbacks without a full reconnect.
 function Bot:clear_interactions()
     self.interactions = {}
+    self.interaction_patterns = {}
+    self.modals = {}
+    self.modal_patterns = {}
     self.components = {}
     return self
 end
@@ -319,7 +438,7 @@ end
 function Bot:get_application_context(interaction, cls)
     cls = cls or self.application_context_class
     local slash = require("../interactions/slash")
-    return slash.new(interaction, self.client, cls)
+    return slash.new(interaction, self, cls)
 end
 
 function Bot:on(event, callback)
@@ -458,7 +577,10 @@ local function extension_snapshot(bot)
         prefixes = copy_table(bot.prefixes),
         application_commands = copy_table(bot.application_commands),
         components = copy_table(bot.components),
+        modals = copy_table(bot.modals),
+        modal_patterns = copy_table(bot.modal_patterns),
         interactions = copy_table(bot.interactions),
+        interaction_patterns = copy_table(bot.interaction_patterns),
         tree_commands = copy_table(bot.command_tree.commands),
     }
 end
@@ -472,7 +594,10 @@ local function restore_extension_snapshot(bot, snapshot)
     bot.prefixes = snapshot.prefixes
     bot.application_commands = snapshot.application_commands
     bot.components = snapshot.components
+    bot.modals = snapshot.modals
+    bot.modal_patterns = snapshot.modal_patterns
     bot.interactions = snapshot.interactions
+    bot.interaction_patterns = snapshot.interaction_patterns
     bot.command_tree.commands = snapshot.tree_commands
 end
 
@@ -655,20 +780,48 @@ end
 -- interaction or modal submit with that custom_id is dispatched.
 function Bot:add_modal(modal_or_id, callback)
     if type(modal_or_id) == "string" and type(callback) == "function" then
-        self.modals[modal_or_id] = {
+        local modal = {
             custom_id = modal_or_id,
             on_submit = callback,
             stopped = false,
         }
-    elseif type(modal_or_id) == "table" and modal_or_id.custom_id then
-        self.modals[modal_or_id.custom_id] = modal_or_id
+        if modal_or_id:find("*", 1, true) then
+            upsert_pattern_entry(self.modal_patterns, modal_or_id, { modal = modal })
+        else
+            self.modals[modal_or_id] = modal
+        end
+    elseif type(modal_or_id) == "table" and type(modal_or_id.custom_id) == "string" then
+        if modal_or_id.custom_id:find("*", 1, true) then
+            upsert_pattern_entry(self.modal_patterns, modal_or_id.custom_id, { modal = modal_or_id })
+        else
+            self.modals[modal_or_id.custom_id] = modal_or_id
+        end
     end
     return self
 end
 
 function Bot:interaction(custom_id, callback)
-    self.interactions[custom_id] = callback
+    if type(custom_id) == "string" and custom_id:find("*", 1, true) then
+        if callback == nil then
+            remove_pattern_entry(self.interaction_patterns, custom_id)
+        else
+            upsert_pattern_entry(self.interaction_patterns, custom_id, { callback = callback })
+        end
+    else
+        self.interactions[custom_id] = callback
+    end
     return self
+end
+
+local function build_dispatch_args(ctx, captures)
+    if not captures or #captures == 0 then
+        return { n = 1, ctx }
+    end
+    local args = { n = 1 + #captures, ctx }
+    for i, cap in ipairs(captures) do
+        args[i + 1] = cap
+    end
+    return args
 end
 
 -- Dispatches an incoming interaction payload to the matching registered
@@ -679,7 +832,7 @@ function Bot:dispatch_interaction(interaction)
     end
 
     if interaction.type == 4 then
-        return self.command_tree:dispatch_autocomplete(interaction, self.client)
+        return self.command_tree:dispatch_autocomplete(interaction, self)
     end
 
     if interaction.type == 2 and interaction.data then
@@ -706,9 +859,9 @@ function Bot:dispatch_interaction(interaction)
     -- Discord sends custom_id inside interaction.data.custom_id for
     -- MESSAGE_COMPONENT interactions, never on the interaction's top level.
     local custom_id = interaction.data and interaction.data.custom_id
-    if custom_id then
+    if type(custom_id) == "string" and custom_id ~= "" then
         local ComponentContext = require("../interactions/component_context")
-        local ctx = ComponentContext.new(interaction, self.client)
+        local ctx = ComponentContext.new(interaction, self)
 
         if interaction.type == 5 then
             local modal = self.modals and self.modals[custom_id]
@@ -718,8 +871,30 @@ function Bot:dispatch_interaction(interaction)
                 end)
                 return true
             end
+            local modal_entry, modal_captures = match_pattern_entry(self.modal_patterns, custom_id, function(entry)
+                return entry.modal and not entry.modal.stopped and entry.modal.on_submit ~= nil
+            end)
+            if modal_entry then
+                ctx.matches = modal_captures
+                ctx.match = modal_captures[1]
+                event_dispatch.run(modal_entry.modal.on_submit, build_dispatch_args(ctx, modal_captures), function(err)
+                    self:emit("event_error", "modal_submit", err)
+                end)
+                return true
+            end
             if self.interactions[custom_id] then
                 event_dispatch.run(self.interactions[custom_id], { n = 1, ctx }, function(err)
+                    self:emit("event_error", "modal_submit", err)
+                end)
+                return true
+            end
+            local inter_entry, inter_captures = match_pattern_entry(self.interaction_patterns, custom_id, function(entry)
+                return entry.callback ~= nil
+            end)
+            if inter_entry then
+                ctx.matches = inter_captures
+                ctx.match = inter_captures[1]
+                event_dispatch.run(inter_entry.callback, build_dispatch_args(ctx, inter_captures), function(err)
                     self:emit("event_error", "modal_submit", err)
                 end)
                 return true
@@ -741,6 +916,18 @@ function Bot:dispatch_interaction(interaction)
 
         if self.interactions[custom_id] then
             event_dispatch.run(self.interactions[custom_id], { n = 1, ctx }, function(err)
+                self:emit("event_error", "interaction", err)
+            end)
+            return true
+        end
+
+        local inter_entry, inter_captures = match_pattern_entry(self.interaction_patterns, custom_id, function(entry)
+            return entry.callback ~= nil
+        end)
+        if inter_entry then
+            ctx.matches = inter_captures
+            ctx.match = inter_captures[1]
+            event_dispatch.run(inter_entry.callback, build_dispatch_args(ctx, inter_captures), function(err)
                 self:emit("event_error", "interaction", err)
             end)
             return true
