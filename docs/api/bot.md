@@ -2,22 +2,45 @@
 
 `Bot` is the high-level entry point for gateway lifecycle, commands, and Bot-level event listeners.
 
+## Root exports
+
+`require("discord.lua")` exports the main API surface directly:
+
+- `Bot`, `enums`, `Permissions` (with flag constants such as `discord.Permissions.MANAGE_GUILD`)
+- `cog` (declarative cog builder), `Cog` (legacy cog class), `option` (slash option builders)
+- `Embed`, `SlashGroup`, `checks`, `cooldown`, `tasks`, `pages`
+- `ui` (`View`, `ActionRow`, `Button`, `Select`, `Modal`, `InputText`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `File`, `FileUpload`, `Container`, `Section`, `TextDisplay`, `Thumbnail`, `Separator`, `MediaGallery`, `Label`)
+
 ## Construction
 
-### `discord(intents, ratelimiter)`
+### `discord.Bot(opts)` / `Bot.new(opts)`
 
-Creates `Bot.new(intents, ratelimiter)`.
+Accepts an options table or the legacy positional signature `Bot.new(intents, ratelimiter)` (both are 100% supported).
 
-| Parameter | Description |
+```lua
+local discord = require("discord.lua")
+
+local bot = discord.Bot({
+    intents = { "GUILDS", "GUILD_VOICE_STATES" }, -- array of intent names or numeric bitmask
+    prefix = "!",
+    owner_id = "123456789012345678",
+    auto_sync_commands = true,
+})
+```
+
+| Field | Description |
 |---|---|
-| `intents` | Optional numeric gateway intent bitfield. |
+| `intents` | Optional numeric gateway intent bitfield or array of intent names (e.g. `{ "GUILDS", "GUILD_MESSAGES" }`). |
 | `ratelimiter` | Optional table/object passed to the client. |
+| `prefix` | Default command prefix (defaults to `"!"`). |
+| `owner_id` | Optional bot owner user ID. |
+| `auto_sync_commands` | Whether to sync application commands automatically on connect (defaults to `true`). |
+| `status`, `activity` | Optional initial presence sent with `IDENTIFY`. |
 
-### `Bot.new(intents, ratelimiter)`
+### Live properties
 
-Creates a Bot directly. Pass the token to `run`.
-
-The new bot has prefix `!`, `auto_sync_commands = true`, empty command/listener tables, and no client until `connect` or `run`.
+- `bot.rest` — live getter delegating to `bot.client.rest` (`nil` before `connect`/`run`).
+- `bot.application_id` — live getter delegating to `bot.client.application_id` (`nil` until resolved).
 
 ## Lifecycle
 
@@ -91,7 +114,7 @@ Returns `message` by default. If a context class/table is provided directly or t
 
 ### `Bot:get_application_context(interaction[, class])`
 
-Creates the slash/application context. Uses `bot.application_context_class` when no explicit class is supplied.
+Creates the slash/application context with `ctx.bot` pointing to the `Bot` instance and `ctx.client` pointing to the underlying `Client`. Both `SlashCommandContext` and `ComponentContext` expose `ctx.interaction`, `ctx.author`, `ctx.member`, `ctx.member_permissions`, `ctx.guild`, `ctx:has_permissions(perm)`, and state-aware `ctx:reply(content, opts)` (automatically choosing `respond`, `edit`, or `send_followup` based on whether `defer`/`respond` was already called).
 
 ### `Bot:get_channel(channel_id)` / `Bot:get_user(user_id)`
 
@@ -119,7 +142,7 @@ Edits a channel message. `guild_id` is accepted but is not part of the HTTP rout
 
 Fetches Discord default soundboard sounds and returns an array of `Sound` models. Raises before an HTTP client exists.
 
-## Components
+## Components and modals
 
 ### `Bot:component(view)`
 
@@ -127,7 +150,11 @@ Registers a `View` for custom-ID dispatch and returns `self`.
 
 ### `Bot:interaction(custom_id, callback)`
 
-Registers `callback(ComponentContext)` for a custom ID and returns `self`. A matching active view item takes precedence over this callback.
+Registers `callback(ctx, ...)` for an exact `custom_id` or a wildcard pattern containing `*` (for example `"ticket:close:*"`, capturing matched segments into `ctx.matches` and the first capture into `ctx.match`). Exact matches take precedence over wildcard patterns, and active view items take precedence over both. Passing `nil` as `callback` removes the handler.
+
+### `Bot:add_modal(modal_or_id[, callback])`
+
+Registers a `Modal` instance or a `custom_id` (exact or wildcard `*` pattern) with a submit callback.
 
 ### `Bot:clear_interactions()`
 
@@ -135,4 +162,4 @@ Clears all view and custom-ID registrations and returns `self`. `connect()` call
 
 ## Extensions and cogs
 
-`add_cog(cog)`, `remove_cog(cog)`, `load_extension(name)`, `unload_extension(name)`, and `reload_extension(name)` are described in [Extensions, cogs, and tasks](../guides/extensions-cogs-and-tasks.md).
+`add_cog(cog)`, `remove_cog(name_or_cog)`, `reload_cog(name)`, `load_cogs(dir)`, `load_extension(name)`, `unload_extension(name)`, and `reload_extension(name)` are described in [Extensions, cogs, and tasks](../guides/extensions-cogs-and-tasks.md).

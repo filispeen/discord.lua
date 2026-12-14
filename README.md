@@ -91,12 +91,36 @@ bot:slash_command("roll", {
 bot:run("YOUR_TOKEN")
 ```
 
+### Declarative cog bot
+```lua
+local discord = require("discord.lua")
+local opt = discord.option
+
+local bot = discord.Bot({ intents = { "GUILDS" }, prefix = "!" })
+
+bot:add_cog(discord.cog("Tools", {
+    slash = {
+        roll = {
+            description = "Rolls a die",
+            options = { opt.int("sides", "Number of sides", { min = 2, max = 100 }) },
+            run = function(self, ctx)
+                local sides = ctx:get_arg("sides", 6)
+                ctx:reply("Rolled: " .. math.random(1, sides))
+            end,
+        },
+    },
+}))
+
+bot:run("YOUR_TOKEN")
+```
+
 ## Full examples
 
 More examples are in the <a href="/examples/">`examples/`</a> directory:
 - <a href="/examples/basic_bot.lua">`basic_bot.lua`</a> - Minimal bot with a `ping` prefix command
 - <a href="/examples/on_message.lua">`on_message.lua`</a> - Bot listening to the `on_message` event
 - <a href="/examples/interaction_bot.lua">`interaction_bot.lua`</a> - Bot with slash commands and interactions
+- <a href="/examples/cog_bot.lua">`cog_bot.lua`</a> - Modular bot with declarative cogs, `discord.option`, and wildcard component handlers
 - <a href="/examples/view_button.lua">`view_button.lua`</a> - Button with a `View` timeout
 - <a href="/examples/hybrid_command.lua">`hybrid_command.lua`</a> - Hybrid command (prefix and slash)
 - <a href="/examples/voice_play.lua">`voice_play.lua`</a> - Playing audio with the voice client
