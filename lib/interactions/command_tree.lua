@@ -63,6 +63,30 @@ function CommandTree:add(command)
     return self
 end
 
+function CommandTree:remove(predicate_or_command)
+    local removed = 0
+    for i = #self.commands, 1, -1 do
+        local cmd = self.commands[i]
+        local match
+        if type(predicate_or_command) == "function" then
+            match = predicate_or_command(cmd)
+        else
+            match = (cmd == predicate_or_command)
+        end
+        if match then
+            table.remove(self.commands, i)
+            removed = removed + 1
+        end
+    end
+    return removed
+end
+
+function CommandTree:remove_by_owner(owner)
+    return self:remove(function(cmd)
+        return cmd._owner == owner
+    end)
+end
+
 function CommandTree:get(name, guild_id, command_type)
     local global_match = nil
     for _, cmd in ipairs(self.commands) do

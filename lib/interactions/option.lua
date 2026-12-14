@@ -1,0 +1,133 @@
+-- lib/interactions/option.lua
+-- Ergonomic builders for Discord Application Command Option tables.
+
+local enums = require("../core/enums")
+
+local M = {}
+
+local function normalize_choices(choices)
+    if choices == nil then
+        return nil
+    end
+    if type(choices) ~= "table" then
+        error("option choices must be a table", 0)
+    end
+    local out = {}
+    for i, item in ipairs(choices) do
+        local item_type = type(item)
+        if item_type == "string" or item_type == "number" then
+            out[i] = { name = tostring(item), value = item }
+        elseif item_type == "table" and item.name ~= nil then
+            local value = item.value
+            if value == nil then
+                value = item.name
+            end
+            out[i] = {
+                name = tostring(item.name),
+                value = value,
+            }
+            if item.name_localizations ~= nil then
+                out[i].name_localizations = item.name_localizations
+            end
+        else
+            error("Invalid option choice at index " .. tostring(i), 0)
+        end
+    end
+    return out
+end
+
+local function build_option(kind_name, option_type, name, description, opts)
+    if type(name) ~= "string" or name == "" then
+        error("option." .. kind_name .. " requires a non-empty string name", 0)
+    end
+    if type(description) ~= "string" or description == "" then
+        error("option." .. kind_name .. " requires a non-empty string description", 0)
+    end
+    if opts ~= nil and type(opts) ~= "table" then
+        error("option." .. kind_name .. " opts must be a table", 0)
+    end
+
+    opts = opts or {}
+    if opts.choices ~= nil and opts.autocomplete == true then
+        error("option." .. kind_name .. " cannot combine choices with autocomplete = true", 0)
+    end
+
+    local option = {
+        name = name,
+        description = description,
+        type = option_type,
+    }
+
+    if opts.required ~= nil then option.required = opts.required end
+    if opts.autocomplete ~= nil then option.autocomplete = opts.autocomplete end
+    if opts.choices ~= nil then option.choices = normalize_choices(opts.choices) end
+
+    if option_type == enums.OPTION_TYPE.STRING then
+        local min_len = opts.min_length
+        if min_len == nil then min_len = opts.min end
+        if min_len ~= nil then option.min_length = min_len end
+
+        local max_len = opts.max_length
+        if max_len == nil then max_len = opts.max end
+        if max_len ~= nil then option.max_length = max_len end
+    else
+        local min_value = opts.min_value
+        if min_value == nil then min_value = opts.min end
+        if min_value ~= nil then option.min_value = min_value end
+
+        local max_value = opts.max_value
+        if max_value == nil then max_value = opts.max end
+        if max_value ~= nil then option.max_value = max_value end
+
+        if opts.min_length ~= nil then option.min_length = opts.min_length end
+        if opts.max_length ~= nil then option.max_length = opts.max_length end
+    end
+
+    if opts.channel_types ~= nil then option.channel_types = opts.channel_types end
+    if opts.name_localizations ~= nil then option.name_localizations = opts.name_localizations end
+    if opts.description_localizations ~= nil then option.description_localizations = opts.description_localizations end
+
+    return option
+end
+
+function M.string(name, description, opts)
+    return build_option("string", enums.OPTION_TYPE.STRING, name, description, opts)
+end
+
+function M.int(name, description, opts)
+    return build_option("int", enums.OPTION_TYPE.INTEGER, name, description, opts)
+end
+
+M.integer = M.int
+
+function M.number(name, description, opts)
+    return build_option("number", enums.OPTION_TYPE.NUMBER, name, description, opts)
+end
+
+function M.bool(name, description, opts)
+    return build_option("bool", enums.OPTION_TYPE.BOOLEAN, name, description, opts)
+end
+
+M.boolean = M.bool
+
+function M.user(name, description, opts)
+    return build_option("user", enums.OPTION_TYPE.USER, name, description, opts)
+end
+
+function M.channel(name, description, opts)
+    return build_option("channel", enums.OPTION_TYPE.CHANNEL, name, description, opts)
+end
+
+function M.role(name, description, opts)
+    return build_option("role", enums.OPTION_TYPE.ROLE, name, description, opts)
+end
+
+function M.mentionable(name, description, opts)
+    return build_option("mentionable", enums.OPTION_TYPE.MENTIONABLE, name, description, opts)
+end
+
+function M.attachment(name, description, opts)
+    return build_option("attachment", enums.OPTION_TYPE.ATTACHMENT, name, description, opts)
+end
+
+return M

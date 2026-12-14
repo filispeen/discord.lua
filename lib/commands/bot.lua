@@ -7,6 +7,7 @@ local CommandTree = require("../interactions/command_tree")
 local uv = require("../core/luv_compat")
 local event_dispatch = require("../core/event_dispatch")
 local enums = require("../core/enums")
+local Cog = require("./cog")
 local unpack = rawget(table, "unpack") or unpack
 
 local Bot = class('Bot')
@@ -163,6 +164,18 @@ function Bot.new(intents, ratelimiter)
     self.modal_patterns = {}
     self.interactions = {}
     self.interaction_patterns = {}
+    self._owner_stack = {}
+    self._command_owners = {}
+    self._app_command_owners = {}
+    self._listener_owners = {}
+    self._interaction_owners = {}
+    self._modal_owners = {}
+    self._component_owners = {}
+    self._owned_tasks = {}
+    self._owned_cleanups = {}
+    self._cog_owners = {}
+    self._cog_module_paths = {}
+    self._extension_file_paths = {}
     self.client = nil
     self.auto_sync_commands = true
     self.context_class = nil
@@ -203,12 +216,47 @@ end
 -- (name, func, prefix) keep working unchanged. checks is an optional list
 -- of check tables (see commands.checks / commands.cooldown), each with a
 -- .func(ctx) that returns true/false or raises (e.g. CommandOnCooldown).
+function Bot:_current_owner()
+    return self._owner_stack and self._owner_stack[#self._owner_stack] or nil
+end
+
+function Bot:_track_task(loop)
+    local owner = self:_current_owner()
+    if owner then
+        self._owned_tasks[owner] = self._owned_tasks[owner] or {}
+        table.insert(self._owned_tasks[owner], loop)
+    end
+end
+
+function Bot:_remove_listener(event_name, callback)
+    local list = self.listeners[event_name]
+    if list then
+        for i = #list, 1, -1 do
+            if list[i] == callback then
+                table.remove(list, i)
+                break
+            end
+        end
+    end
+    for i = #self._listener_owners, 1, -1 do
+        local entry = self._listener_owners[i]
+        if entry.event == event_name and entry.callback == callback then
+            table.remove(self._listener_owners, i)
+            break
+        end
+    end
+end
+
 function Bot:register_command(name, func, prefix, description, checks)
     if not self.commands[name] then
         self.commands[name] = func
         self.prefixes[name] = prefix
         self.command_descriptions[name] = description or ""
         self.command_checks[name] = checks or {}
+        local owner = self:_current_owner()
+        if owner then
+            self._command_owners[name] = owner
+        end
     end
 end
 
@@ -219,6 +267,18 @@ end
 function Bot:register_application_command(name, options)
     options = options or {}
 
+    local ApplicationCommand = require("../interactions/application_command")
+    local cmd = ApplicationCommand.new(name, options.description or name, options.options)
+    cmd.guild_ids = options.guild_ids
+    cmd.callback = options.callback
+    cmd.checks = options.checks or {}
+    local owner = self:_current_owner()
+    if owner then
+        cmd._owner = owner
+    end
+    apply_command_options(cmd, options)
+
+    self.command_tree:add(cmd)
     if not self.application_commands then
         self.application_commands = {}
     end
@@ -226,15 +286,7 @@ function Bot:register_application_command(name, options)
         name = name,
         options = options.options or {},
     }
-
-    local ApplicationCommand = require("../interactions/application_command")
-    local cmd = ApplicationCommand.new(name, options.description or name, options.options)
-    cmd.guild_ids = options.guild_ids
-    cmd.callback = options.callback
-    cmd.checks = options.checks or {}
-    apply_command_options(cmd, options)
-
-    self.command_tree:add(cmd)
+    self._app_command_owners[name] = owner
     return cmd
 end
 
@@ -242,6 +294,10 @@ end
 -- its subcommands/subgroups are synced and dispatched the same way plain
 -- application commands are.
 function Bot:register_slash_command_group(group)
+    local owner = self:_current_owner()
+    if owner then
+        group._owner = owner
+    end
     self.command_tree:add(group)
     return group
 end
@@ -313,6 +369,10 @@ function Bot:user_command(options)
     cmd.callback = function(ctx)
         user_callback(ctx, ctx.target_user)
     end
+    local owner = self:_current_owner()
+    if owner then
+        cmd._owner = owner
+    end
 
     self.command_tree:add(cmd)
     return cmd
@@ -340,6 +400,10 @@ function Bot:message_command(options)
     cmd.callback = function(ctx)
         message_callback(ctx, ctx.target_message)
     end
+    local owner = self:_current_owner()
+    if owner then
+        cmd._owner = owner
+    end
 
     self.command_tree:add(cmd)
     return cmd
@@ -356,9 +420,12 @@ end
 function Bot:clear_interactions()
     self.interactions = {}
     self.interaction_patterns = {}
+    self._interaction_owners = {}
     self.modals = {}
     self.modal_patterns = {}
+    self._modal_owners = {}
     self.components = {}
+    self._component_owners = {}
     return self
 end
 
@@ -383,6 +450,7 @@ function Bot:unregister_command(name)
     self.prefixes[name] = nil
     self.command_descriptions[name] = nil
     self.command_checks[name] = nil
+    self._command_owners[name] = nil
 end
 
 -- Runs every registered check for a command against ctx, in order.
@@ -446,6 +514,14 @@ function Bot:on(event, callback)
         self.listeners[event] = {}
     end
     table.insert(self.listeners[event], callback)
+    local owner = self:_current_owner()
+    if owner then
+        table.insert(self._listener_owners, {
+            event = event,
+            callback = callback,
+            owner = owner,
+        })
+    end
     return self
 end
 
@@ -546,59 +622,421 @@ function Bot:wait_for(event_name, opts)
         end
     end
 
+    local owner = self:_current_owner()
+    if owner then
+        table.insert(self._owned_cleanups, { owner = owner, cleanup = cleanup })
+    end
+
     return cleanup
 end
 
+local function is_absolute_path(path)
+    return path:sub(1, 1) == "/" or path:sub(1, 1) == "\\" or path:match("^[A-Za-z]:[/\\]") ~= nil
+end
+
+local function list_directory(dir)
+    local fs_ok, fs = pcall(require, "fs")
+    if fs_ok and type(fs) == "table" and type(fs.readdirSync) == "function" then
+        local ok, entries, fs_err = pcall(fs.readdirSync, dir)
+        if not ok or type(entries) ~= "table" then
+            error("Failed to read cogs directory '" .. tostring(dir) .. "': " .. tostring(fs_err or entries), 0)
+        end
+        return entries
+    end
+
+    local uv_ok, fs_scandir = pcall(function()
+        return uv and uv.fs_scandir
+    end)
+    if uv_ok and type(fs_scandir) == "function" then
+        local req, err = fs_scandir(dir)
+        if not req then
+            error("Failed to read cogs directory '" .. tostring(dir) .. "': " .. tostring(err), 0)
+        end
+        local entries = {}
+        while true do
+            local name = uv.fs_scandir_next(req)
+            if not name then break end
+            table.insert(entries, name)
+        end
+        return entries
+    end
+
+    local sep = package.config and package.config:sub(1, 1) or "/"
+    local cmd
+    if sep == "\\" then
+        if dir:find('"', 1, true) then
+            error("Invalid cogs directory path: " .. tostring(dir), 0)
+        end
+        local win_dir = dir:gsub("/", "\\")
+        cmd = 'if exist "' .. win_dir .. '\\*" (dir /b "' .. win_dir .. '") else (echo __DISCORD_LUA_MISSING_DIR__)'
+    else
+        local escaped = dir:gsub("'", "'\\''")
+        cmd = "if [ -d '" .. escaped .. "' ]; then ls -1A '" .. escaped .. "'; else echo __DISCORD_LUA_MISSING_DIR__; fi"
+    end
+    local pipe = io.popen(cmd, "r")
+    if not pipe then
+        error("Failed to read cogs directory '" .. tostring(dir) .. "'", 0)
+    end
+    local entries = {}
+    for line in pipe:lines() do
+        if line == "__DISCORD_LUA_MISSING_DIR__" then
+            pipe:close()
+            error("Cogs directory does not exist: " .. tostring(dir), 0)
+        end
+        if line ~= "" then
+            table.insert(entries, line)
+        end
+    end
+    pipe:close()
+    return entries
+end
+
+local function load_cog_module(module_path, file_path, absolute)
+    if not absolute then
+        local ok, mod = pcall(require, module_path)
+        if ok then
+            return mod
+        end
+        -- Fall back to loadfile only if this exact module was not found in package.path
+        local missing_msg = "module '" .. module_path .. "' not found"
+        if not tostring(mod):find(missing_msg, 1, true) then
+            error("Failed to load cog file '" .. file_path .. "': " .. tostring(mod), 0)
+        end
+    else
+        if package.loaded[module_path] ~= nil then
+            return package.loaded[module_path]
+        end
+    end
+
+    local chunk, load_err = loadfile(file_path)
+    if not chunk then
+        error("Failed to load cog file '" .. file_path .. "': " .. tostring(load_err), 0)
+    end
+    local ok, mod = pcall(chunk)
+    if not ok then
+        error("Failed to execute cog file '" .. file_path .. "': " .. tostring(mod), 0)
+    end
+    if mod ~= nil then
+        package.loaded[module_path] = mod
+    end
+    return mod
+end
+
+function Bot:_remove_resources_by_owner(owner)
+    if not owner then
+        return
+    end
+
+    -- 1. Stop and clear owned tasks
+    local owned_tasks = self._owned_tasks[owner]
+    if owned_tasks then
+        for _, loop in ipairs(owned_tasks) do
+            if type(loop) == "table" then
+                if type(loop.cancel) == "function" then
+                    pcall(loop.cancel, loop)
+                elseif type(loop.stop) == "function" then
+                    pcall(loop.stop, loop)
+                end
+            end
+        end
+        self._owned_tasks[owner] = nil
+    end
+
+    -- 2. Remove any cogs owned by this owner (e.g. added during extension setup)
+    local owned_cogs = {}
+    for cog_name, cog_owner in pairs(self._cog_owners) do
+        if cog_owner == owner then
+            table.insert(owned_cogs, cog_name)
+        end
+    end
+    for _, cog_name in ipairs(owned_cogs) do
+        self:remove_cog(cog_name)
+    end
+
+    -- 3. Remove owned prefix commands
+    local owned_cmds = {}
+    for cmd_name, cmd_owner in pairs(self._command_owners) do
+        if cmd_owner == owner then
+            table.insert(owned_cmds, cmd_name)
+        end
+    end
+    for _, cmd_name in ipairs(owned_cmds) do
+        self:unregister_command(cmd_name)
+    end
+
+    -- 1b. Run owned cleanups (e.g. wait_for listeners/timers)
+    for i = #self._owned_cleanups, 1, -1 do
+        local entry = self._owned_cleanups[i]
+        if entry.owner == owner then
+            pcall(entry.cleanup)
+            table.remove(self._owned_cleanups, i)
+        end
+    end
+
+    -- 4. Remove owned application commands and slash groups, then resync flat map
+    self.command_tree:remove_by_owner(owner)
+    local remaining_by_name = {}
+    for _, cmd in ipairs(self.command_tree.commands or {}) do
+        if cmd.name then
+            remaining_by_name[cmd.name] = cmd
+        end
+    end
+    local owned_app_cmds = {}
+    for cmd_name, cmd_owner in pairs(self._app_command_owners) do
+        if cmd_owner == owner then
+            table.insert(owned_app_cmds, cmd_name)
+        end
+    end
+    for _, cmd_name in ipairs(owned_app_cmds) do
+        local remaining = remaining_by_name[cmd_name]
+        if remaining then
+            self.application_commands[cmd_name] = {
+                name = remaining.name,
+                options = remaining.options or {},
+            }
+            self._app_command_owners[cmd_name] = remaining._owner
+        else
+            self.application_commands[cmd_name] = nil
+            self._app_command_owners[cmd_name] = nil
+        end
+    end
+
+    -- 5. Remove owned event listeners
+    for i = #self._listener_owners, 1, -1 do
+        local entry = self._listener_owners[i]
+        if entry.owner == owner then
+            local list = self.listeners[entry.event]
+            if list then
+                for j = #list, 1, -1 do
+                    if list[j] == entry.callback then
+                        table.remove(list, j)
+                        break
+                    end
+                end
+            end
+            table.remove(self._listener_owners, i)
+        end
+    end
+
+    -- 6. Remove owned exact & wildcard interactions
+    local owned_interactions = {}
+    for cid, i_owner in pairs(self._interaction_owners) do
+        if i_owner == owner then
+            table.insert(owned_interactions, cid)
+        end
+    end
+    for _, cid in ipairs(owned_interactions) do
+        self.interactions[cid] = nil
+        self._interaction_owners[cid] = nil
+    end
+    for i = #self.interaction_patterns, 1, -1 do
+        if self.interaction_patterns[i]._owner == owner then
+            table.remove(self.interaction_patterns, i)
+        end
+    end
+
+    -- 7. Remove owned exact & wildcard modals
+    local owned_modals = {}
+    for cid, m_owner in pairs(self._modal_owners) do
+        if m_owner == owner then
+            table.insert(owned_modals, cid)
+        end
+    end
+    for _, cid in ipairs(owned_modals) do
+        self.modals[cid] = nil
+        self._modal_owners[cid] = nil
+    end
+    for i = #self.modal_patterns, 1, -1 do
+        if self.modal_patterns[i]._owner == owner then
+            table.remove(self.modal_patterns, i)
+        end
+    end
+
+    -- 8. Remove owned component views
+    for i = #self._component_owners, 1, -1 do
+        local entry = self._component_owners[i]
+        if entry.owner == owner then
+            for j = #self.components, 1, -1 do
+                if self.components[j] == entry.view then
+                    table.remove(self.components, j)
+                    break
+                end
+            end
+            if type(entry.view) == "table" and type(entry.view.stop) == "function" then
+                pcall(entry.view.stop, entry.view)
+            end
+            table.remove(self._component_owners, i)
+        end
+    end
+end
+
 function Bot:add_cog(cog)
-    if not self.cogs[cog.name] then
-        self.cogs[cog.name] = cog
+    if type(cog) ~= "table" or type(cog.name) ~= "string" or cog.name == "" then
+        error("Bot:add_cog requires a cog table with a non-empty string name", 0)
     end
-end
-
-function Bot:remove_cog(cog)
-    self.cogs[cog.name] = nil
-end
-
-local function copy_table(value)
-    local copy = {}
-    for key, item in pairs(value) do
-        copy[key] = item
+    if self.cogs[cog.name] then
+        error("Cog already loaded: " .. cog.name, 0)
     end
-    return copy
+
+    local parent_owner = self:_current_owner()
+    local cog_owner = "cog:" .. cog.name
+    cog.bot = self
+    table.insert(self._owner_stack, cog_owner)
+
+    local ok, err = pcall(function()
+        if type(cog.setup) == "function" then
+            cog:setup(self)
+        end
+        if cog._is_declarative then
+            cog:_register_declarative(self)
+        else
+            if type(cog.register_commands) == "function" and not cog._legacy_commands_registered then
+                cog:register_commands(self, self.prefix)
+            end
+            if type(cog.register_listeners) == "function" and not cog._legacy_listeners_registered then
+                cog:register_listeners(self)
+            end
+        end
+    end)
+
+    table.remove(self._owner_stack)
+
+    if not ok then
+        self:_remove_resources_by_owner(cog_owner)
+        cog.bot = nil
+        error(err, 0)
+    end
+
+    self.cogs[cog.name] = cog
+    if parent_owner then
+        self._cog_owners[cog.name] = parent_owner
+    end
+    return cog
 end
 
-local function extension_snapshot(bot)
-    return {
-        commands = copy_table(bot.commands),
-        command_descriptions = copy_table(bot.command_descriptions),
-        command_checks = copy_table(bot.command_checks),
-        cogs = copy_table(bot.cogs),
-        listeners = copy_table(bot.listeners),
-        prefixes = copy_table(bot.prefixes),
-        application_commands = copy_table(bot.application_commands),
-        components = copy_table(bot.components),
-        modals = copy_table(bot.modals),
-        modal_patterns = copy_table(bot.modal_patterns),
-        interactions = copy_table(bot.interactions),
-        interaction_patterns = copy_table(bot.interaction_patterns),
-        tree_commands = copy_table(bot.command_tree.commands),
-    }
+function Bot:remove_cog(name_or_cog)
+    local name = type(name_or_cog) == "table" and name_or_cog.name or name_or_cog
+    local cog = name and self.cogs[name] or nil
+    if not cog then
+        return false
+    end
+
+    if type(cog.teardown) == "function" then
+        pcall(cog.teardown, cog, self)
+    end
+    self:_remove_resources_by_owner("cog:" .. name)
+    self.cogs[name] = nil
+    self._cog_owners[name] = nil
+    self._cog_module_paths[name] = nil
+    cog.bot = nil
+    return true
 end
 
-local function restore_extension_snapshot(bot, snapshot)
-    bot.commands = snapshot.commands
-    bot.command_descriptions = snapshot.command_descriptions
-    bot.command_checks = snapshot.command_checks
-    bot.cogs = snapshot.cogs
-    bot.listeners = snapshot.listeners
-    bot.prefixes = snapshot.prefixes
-    bot.application_commands = snapshot.application_commands
-    bot.components = snapshot.components
-    bot.modals = snapshot.modals
-    bot.modal_patterns = snapshot.modal_patterns
-    bot.interactions = snapshot.interactions
-    bot.interaction_patterns = snapshot.interaction_patterns
-    bot.command_tree.commands = snapshot.tree_commands
+function Bot:reload_cog(name)
+    local meta = self._cog_module_paths[name]
+    if not meta then
+        error("Cog '" .. tostring(name) .. "' was not loaded via load_cogs and cannot be reloaded", 0)
+    end
+
+    local prev_cog = self.cogs[name]
+    local prev_loaded = package.loaded[meta.module_path]
+    package.loaded[meta.module_path] = nil
+
+    -- Load and validate replacement module BEFORE removing the active cog
+    local load_ok, mod = pcall(load_cog_module, meta.module_path, meta.file_path, meta.absolute)
+    if not load_ok then
+        package.loaded[meta.module_path] = prev_loaded
+        error(mod, 0)
+    end
+    if not Cog.is_cog(mod) then
+        package.loaded[meta.module_path] = prev_loaded
+        error("Reloaded module '" .. meta.file_path .. "' did not return a cog", 0)
+    end
+    if mod.name ~= name and self.cogs[mod.name] then
+        package.loaded[meta.module_path] = prev_loaded
+        error("Cog already loaded: " .. mod.name, 0)
+    end
+
+    self:remove_cog(name)
+
+    local ok, err = pcall(self.add_cog, self, mod)
+    if not ok then
+        package.loaded[meta.module_path] = prev_loaded
+        if prev_cog then
+            pcall(self.add_cog, self, prev_cog)
+            self._cog_module_paths[name] = meta
+        end
+        error(err, 0)
+    end
+
+    self._cog_module_paths[mod.name] = meta
+    return mod
+end
+
+function Bot:load_cogs(dir, _opts)
+    if type(dir) ~= "string" or dir == "" then
+        error("Bot:load_cogs requires a directory path", 0)
+    end
+
+    local entries = list_directory(dir)
+    local files = {}
+    for _, entry in ipairs(entries) do
+        if type(entry) == "string" and entry:sub(1, 1) ~= "_" and entry:sub(-4) == ".lua" then
+            table.insert(files, entry)
+        end
+    end
+    table.sort(files)
+
+    local dir_clean = dir:gsub("[/\\]+$", "")
+    local absolute = is_absolute_path(dir_clean)
+    local rel_module_base = dir_clean:gsub("^%.[/\\]+", ""):gsub("[/\\]+", ".")
+    local loaded = {}
+
+    for _, filename in ipairs(files) do
+        local stem = filename:sub(1, -5)
+        local file_path = dir_clean .. "/" .. filename
+        local module_path
+        if absolute then
+            module_path = dir_clean .. "/" .. stem
+        elseif rel_module_base == "" or rel_module_base == "." then
+            module_path = stem
+        else
+            module_path = rel_module_base .. "." .. stem
+        end
+
+        local mod = load_cog_module(module_path, file_path, absolute)
+        if Cog.is_cog(mod) then
+            local add_ok, add_err = pcall(self.add_cog, self, mod)
+            if not add_ok then
+                package.loaded[module_path] = nil
+                error(add_err, 0)
+            end
+            self._cog_module_paths[mod.name] = {
+                module_path = module_path,
+                file_path = file_path,
+                absolute = absolute,
+            }
+            table.insert(loaded, mod.name)
+        elseif type(mod) == "table" and type(mod.setup) == "function" then
+            package.loaded[module_path] = mod
+            self._extension_file_paths[module_path] = {
+                file_path = file_path,
+                absolute = absolute,
+            }
+            local ext_ok, ext_err = pcall(self.load_extension, self, module_path)
+            if not ext_ok then
+                self._extension_file_paths[module_path] = nil
+                package.loaded[module_path] = nil
+                error(ext_err, 0)
+            end
+            table.insert(loaded, module_path)
+        else
+            package.loaded[module_path] = nil
+            error("Invalid cog or extension module in '" .. file_path .. "': expected discord.cog or { setup = function(bot) ... end }", 0)
+        end
+    end
+
+    return loaded
 end
 
 function Bot:load_extension(name)
@@ -609,7 +1047,13 @@ function Bot:load_extension(name)
         error("Extension is already loaded: " .. name, 0)
     end
 
-    local ok, extension = pcall(require, name)
+    local ok, extension
+    local file_meta = self._extension_file_paths[name]
+    if file_meta and not package.loaded[name] then
+        ok, extension = pcall(load_cog_module, name, file_meta.file_path, file_meta.absolute)
+    else
+        ok, extension = pcall(require, name)
+    end
     if not ok then
         error("Failed to load extension " .. name .. ": " .. tostring(extension), 0)
     end
@@ -618,17 +1062,20 @@ function Bot:load_extension(name)
         error("Extension " .. name .. " must return a table with setup(bot)", 0)
     end
 
-    local snapshot = extension_snapshot(self)
+    local ext_owner = "extension:" .. name
+    table.insert(self._owner_stack, ext_owner)
     local setup_ok, cleanup = pcall(extension.setup, self)
+    table.remove(self._owner_stack)
+
     if not setup_ok then
-        restore_extension_snapshot(self, snapshot)
+        self:_remove_resources_by_owner(ext_owner)
         package.loaded[name] = nil
         error("Failed to set up extension " .. name .. ": " .. tostring(cleanup), 0)
     end
 
     self.extensions[name] = {
         module = extension,
-        snapshot = snapshot,
+        owner = ext_owner,
         cleanup = type(cleanup) == "function" and cleanup or nil,
     }
     return extension
@@ -645,7 +1092,7 @@ function Bot:unload_extension(name)
     if teardown then
         ok, err = pcall(teardown, self)
     end
-    restore_extension_snapshot(self, loaded.snapshot)
+    self:_remove_resources_by_owner(loaded.owner)
     self.extensions[name] = nil
     package.loaded[name] = nil
     if not ok then
@@ -770,6 +1217,10 @@ end
 -- Bot:interaction when an INTERACTION_CREATE dispatch matches a custom_id.
 function Bot:component(view)
     table.insert(self.components, view)
+    local owner = self:_current_owner()
+    if owner then
+        table.insert(self._component_owners, { view = view, owner = owner })
+    end
     if type(view) == "table" and type(view.start_timeout) == "function" then
         view:start_timeout()
     end
@@ -779,6 +1230,7 @@ end
 -- Registers a callback for a specific custom_id, invoked when a component
 -- interaction or modal submit with that custom_id is dispatched.
 function Bot:add_modal(modal_or_id, callback)
+    local owner = self:_current_owner()
     if type(modal_or_id) == "string" and type(callback) == "function" then
         local modal = {
             custom_id = modal_or_id,
@@ -786,29 +1238,37 @@ function Bot:add_modal(modal_or_id, callback)
             stopped = false,
         }
         if modal_or_id:find("*", 1, true) then
-            upsert_pattern_entry(self.modal_patterns, modal_or_id, { modal = modal })
+            upsert_pattern_entry(self.modal_patterns, modal_or_id, { modal = modal, _owner = owner })
         else
             self.modals[modal_or_id] = modal
+            self._modal_owners[modal_or_id] = owner
         end
     elseif type(modal_or_id) == "table" and type(modal_or_id.custom_id) == "string" then
         if modal_or_id.custom_id:find("*", 1, true) then
-            upsert_pattern_entry(self.modal_patterns, modal_or_id.custom_id, { modal = modal_or_id })
+            upsert_pattern_entry(self.modal_patterns, modal_or_id.custom_id, { modal = modal_or_id, _owner = owner })
         else
             self.modals[modal_or_id.custom_id] = modal_or_id
+            self._modal_owners[modal_or_id.custom_id] = owner
         end
     end
     return self
 end
 
 function Bot:interaction(custom_id, callback)
+    local owner = self:_current_owner()
     if type(custom_id) == "string" and custom_id:find("*", 1, true) then
         if callback == nil then
             remove_pattern_entry(self.interaction_patterns, custom_id)
         else
-            upsert_pattern_entry(self.interaction_patterns, custom_id, { callback = callback })
+            upsert_pattern_entry(self.interaction_patterns, custom_id, { callback = callback, _owner = owner })
         end
     else
         self.interactions[custom_id] = callback
+        if callback == nil then
+            self._interaction_owners[custom_id] = nil
+        else
+            self._interaction_owners[custom_id] = owner
+        end
     end
     return self
 end
