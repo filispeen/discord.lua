@@ -145,7 +145,7 @@ function Bot.new(intents, ratelimiter)
         end
     end
 
-    local self = setmetatable({}, { __index = bot_index })
+    local self = setmetatable({}, { __index = bot_index, _parent = Bot })
     self.ratelimiter = ratelimiter or {}
     self.intents = intents
     self.commands = {}
@@ -691,20 +691,63 @@ local function list_directory(dir)
     return entries
 end
 
+local function is_module_not_found(err, target)
+    local msg = tostring(err)
+    if msg:find("module '" .. target .. "' not found", 1, true) then
+        return true
+    end
+    if msg:find("No such module '" .. target .. "'", 1, true) then
+        return true
+    end
+    if msg:find('No such module "' .. target .. '"', 1, true) then
+        return true
+    end
+    return false
+end
+
+local function get_cwd_safe()
+    local ok, cwd = pcall(function()
+        if uv and type(uv.cwd) == "function" then
+            return uv.cwd()
+        end
+        return nil
+    end)
+    if ok and type(cwd) == "string" and cwd ~= "" then
+        return cwd:gsub("[/\\]+$", "")
+    end
+    return nil
+end
+
 local function load_cog_module(module_path, file_path, absolute)
-    if not absolute then
-        local ok, mod = pcall(require, module_path)
-        if ok then
-            return mod
+    local candidates = {}
+    if absolute then
+        if package.loaded[file_path] ~= nil then
+            return package.loaded[file_path], file_path
         end
-        -- Fall back to loadfile only if this exact module was not found in package.path
-        local missing_msg = "module '" .. module_path .. "' not found"
-        if not tostring(mod):find(missing_msg, 1, true) then
-            error("Failed to load cog file '" .. file_path .. "': " .. tostring(mod), 0)
-        end
-    else
         if package.loaded[module_path] ~= nil then
-            return package.loaded[module_path]
+            return package.loaded[module_path], module_path
+        end
+        table.insert(candidates, file_path)
+        table.insert(candidates, module_path)
+    else
+        local cwd = get_cwd_safe()
+        if cwd then
+            local rel_clean = file_path:gsub("^%.[/\\]+", "")
+            local abs_file = cwd .. "/" .. rel_clean
+            local abs_stem = abs_file:sub(1, -5)
+            table.insert(candidates, abs_file)
+            table.insert(candidates, abs_stem)
+        end
+        table.insert(candidates, module_path)
+    end
+
+    for _, target in ipairs(candidates) do
+        local ok, mod = pcall(require, target)
+        if ok then
+            return mod, target
+        end
+        if not is_module_not_found(mod, target) then
+            error("Failed to load cog file '" .. file_path .. "': " .. tostring(mod), 0)
         end
     end
 
@@ -719,7 +762,7 @@ local function load_cog_module(module_path, file_path, absolute)
     if mod ~= nil then
         package.loaded[module_path] = mod
     end
-    return mod
+    return mod, module_path
 end
 
 function Bot:_remove_resources_by_owner(owner)
@@ -939,21 +982,31 @@ function Bot:reload_cog(name)
     end
 
     local prev_cog = self.cogs[name]
-    local prev_loaded = package.loaded[meta.module_path]
+    local loaded_key = meta.loaded_key or meta.module_path
+    local prev_loaded_mod = package.loaded[meta.module_path]
+    local prev_loaded_key = package.loaded[loaded_key]
     package.loaded[meta.module_path] = nil
+    package.loaded[loaded_key] = nil
+
+    local function restore_loaded()
+        package.loaded[meta.module_path] = prev_loaded_mod
+        package.loaded[loaded_key] = prev_loaded_key
+    end
 
     -- Load and validate replacement module BEFORE removing the active cog
-    local load_ok, mod = pcall(load_cog_module, meta.module_path, meta.file_path, meta.absolute)
+    local load_ok, mod, new_loaded_key = pcall(load_cog_module, meta.module_path, meta.file_path, meta.absolute)
     if not load_ok then
-        package.loaded[meta.module_path] = prev_loaded
+        restore_loaded()
         error(mod, 0)
     end
     if not Cog.is_cog(mod) then
-        package.loaded[meta.module_path] = prev_loaded
+        package.loaded[new_loaded_key or meta.module_path] = nil
+        restore_loaded()
         error("Reloaded module '" .. meta.file_path .. "' did not return a cog", 0)
     end
     if mod.name ~= name and self.cogs[mod.name] then
-        package.loaded[meta.module_path] = prev_loaded
+        package.loaded[new_loaded_key or meta.module_path] = nil
+        restore_loaded()
         error("Cog already loaded: " .. mod.name, 0)
     end
 
@@ -961,7 +1014,8 @@ function Bot:reload_cog(name)
 
     local ok, err = pcall(self.add_cog, self, mod)
     if not ok then
-        package.loaded[meta.module_path] = prev_loaded
+        package.loaded[new_loaded_key or meta.module_path] = nil
+        restore_loaded()
         if prev_cog then
             pcall(self.add_cog, self, prev_cog)
             self._cog_module_paths[name] = meta
@@ -969,6 +1023,7 @@ function Bot:reload_cog(name)
         error(err, 0)
     end
 
+    meta.loaded_key = new_loaded_key or meta.module_path
     self._cog_module_paths[mod.name] = meta
     return mod
 end
@@ -1004,15 +1059,17 @@ function Bot:load_cogs(dir, _opts)
             module_path = rel_module_base .. "." .. stem
         end
 
-        local mod = load_cog_module(module_path, file_path, absolute)
+        local mod, loaded_key = load_cog_module(module_path, file_path, absolute)
         if Cog.is_cog(mod) then
             local add_ok, add_err = pcall(self.add_cog, self, mod)
             if not add_ok then
                 package.loaded[module_path] = nil
+                if loaded_key then package.loaded[loaded_key] = nil end
                 error(add_err, 0)
             end
             self._cog_module_paths[mod.name] = {
                 module_path = module_path,
+                loaded_key = loaded_key or module_path,
                 file_path = file_path,
                 absolute = absolute,
             }
@@ -1021,17 +1078,20 @@ function Bot:load_cogs(dir, _opts)
             package.loaded[module_path] = mod
             self._extension_file_paths[module_path] = {
                 file_path = file_path,
+                loaded_key = loaded_key or module_path,
                 absolute = absolute,
             }
             local ext_ok, ext_err = pcall(self.load_extension, self, module_path)
             if not ext_ok then
                 self._extension_file_paths[module_path] = nil
                 package.loaded[module_path] = nil
+                if loaded_key then package.loaded[loaded_key] = nil end
                 error(ext_err, 0)
             end
             table.insert(loaded, module_path)
         else
             package.loaded[module_path] = nil
+            if loaded_key then package.loaded[loaded_key] = nil end
             error("Invalid cog or extension module in '" .. file_path .. "': expected discord.cog or { setup = function(bot) ... end }", 0)
         end
     end
@@ -1093,8 +1153,12 @@ function Bot:unload_extension(name)
         ok, err = pcall(teardown, self)
     end
     self:_remove_resources_by_owner(loaded.owner)
+    local ext_meta = self._extension_file_paths[name]
     self.extensions[name] = nil
     package.loaded[name] = nil
+    if ext_meta and ext_meta.loaded_key then
+        package.loaded[ext_meta.loaded_key] = nil
+    end
     if not ok then
         error("Failed to tear down extension " .. name .. ": " .. tostring(err), 0)
     end

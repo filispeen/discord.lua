@@ -23,17 +23,17 @@ local function merge_checks(base_checks, extra_checks)
     return merged
 end
 
-local function resolve_guild_ids(def_guild_ids, cog_guild_ids)
-    if def_guild_ids == false then
+local function resolve_inherited(def_val, cog_val)
+    if def_val == false then
         return nil
     end
-    if def_guild_ids ~= nil then
-        return def_guild_ids
+    if def_val ~= nil then
+        return def_val
     end
-    if cog_guild_ids == false then
+    if cog_val == false then
         return nil
     end
-    return cog_guild_ids
+    return cog_val
 end
 
 local function resolve_default_permissions(def)
@@ -96,12 +96,12 @@ local function build_command_opts(cog, def, is_subcommand)
         description = def.description,
         options = prepare_options(def.options, def.autocomplete),
         checks = is_subcommand and (def.checks or {}) or merge_checks(cog.checks, def.checks),
-        guild_ids = resolve_guild_ids(def.guild_ids, cog.guild_ids),
+        guild_ids = resolve_inherited(def.guild_ids, cog.guild_ids),
         default_member_permissions = resolve_default_permissions(def),
         name_localizations = def.name_localizations,
         description_localizations = def.description_localizations,
-        integration_types = def.integration_types,
-        contexts = def.contexts,
+        integration_types = resolve_inherited(def.integration_types, cog.integration_types),
+        contexts = resolve_inherited(def.contexts, cog.contexts),
         nsfw = def.nsfw,
         handler = def.handler,
     }
@@ -184,12 +184,12 @@ function M.Cog:_register_declarative(bot)
             end
             local group_opts = {
                 checks = merge_checks(self.checks, gdef.checks),
-                guild_ids = resolve_guild_ids(gdef.guild_ids, self.guild_ids),
+                guild_ids = resolve_inherited(gdef.guild_ids, self.guild_ids),
                 default_member_permissions = resolve_default_permissions(gdef),
                 name_localizations = gdef.name_localizations,
                 description_localizations = gdef.description_localizations,
-                integration_types = gdef.integration_types,
-                contexts = gdef.contexts,
+                integration_types = resolve_inherited(gdef.integration_types, self.integration_types),
+                contexts = resolve_inherited(gdef.contexts, self.contexts),
                 nsfw = gdef.nsfw,
                 handler = gdef.handler,
             }
@@ -266,11 +266,11 @@ function M.Cog:_register_declarative(bot)
             bot:user_command({
                 name = cmd_name,
                 checks = merge_checks(self.checks, def.checks),
-                guild_ids = resolve_guild_ids(def.guild_ids, self.guild_ids),
+                guild_ids = resolve_inherited(def.guild_ids, self.guild_ids),
                 default_member_permissions = resolve_default_permissions(def),
                 name_localizations = def.name_localizations,
-                integration_types = def.integration_types,
-                contexts = def.contexts,
+                integration_types = resolve_inherited(def.integration_types, self.integration_types),
+                contexts = resolve_inherited(def.contexts, self.contexts),
                 nsfw = def.nsfw,
                 callback = function(ctx, target)
                     return runner(self, ctx, target)
@@ -290,11 +290,11 @@ function M.Cog:_register_declarative(bot)
             bot:message_command({
                 name = cmd_name,
                 checks = merge_checks(self.checks, def.checks),
-                guild_ids = resolve_guild_ids(def.guild_ids, self.guild_ids),
+                guild_ids = resolve_inherited(def.guild_ids, self.guild_ids),
                 default_member_permissions = resolve_default_permissions(def),
                 name_localizations = def.name_localizations,
-                integration_types = def.integration_types,
-                contexts = def.contexts,
+                integration_types = resolve_inherited(def.integration_types, self.integration_types),
+                contexts = resolve_inherited(def.contexts, self.contexts),
                 nsfw = def.nsfw,
                 callback = function(ctx, message)
                     return runner(self, ctx, message)

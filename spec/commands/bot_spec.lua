@@ -1267,3 +1267,28 @@ describe("Bot", function()
         end)
     end)
 end)
+
+describe("Bot callable constructor (discord.Bot)", function()
+    it("preserves custom bot_index metatable (bot.user, bot.rest, bot.application_id) and isInstanceOf", function()
+        local discord = require("init")
+        local class = require("./core/class")
+
+        local bot = discord.Bot({ intents = { "GUILDS", "GUILD_VOICE_STATES" }, prefix = "?" })
+        assert.is_true(class.isInstanceOf(bot, discord.Bot))
+        assert.equals("?", bot.prefix)
+        assert.is_nil(bot.user)
+        assert.is_nil(bot.rest)
+        assert.is_nil(bot.application_id)
+
+        local rest_stub = { tag = "rest-live" }
+        bot.client = {
+            user = { id = "u-1", username = "Lauffy" },
+            rest = rest_stub,
+            application_id = "app-99",
+        }
+
+        assert.equals("u-1", bot.user.id)
+        assert.equals(rest_stub, bot.rest)
+        assert.equals("app-99", bot.application_id)
+    end)
+end)

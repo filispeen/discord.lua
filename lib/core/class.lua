@@ -26,7 +26,12 @@ function M.class(name, parent)
         __call = function(cls, ...)
             if cls.new then
                 local instance = cls.new(...)
-                if type(instance) == "table" then setmetatable(instance, cls) end
+                if type(instance) == "table" then
+                    local mt = getmetatable(instance)
+                    if mt == nil or mt.__index == mt then
+                        setmetatable(instance, cls)
+                    end
+                end
                 return instance
             end
             local instance = {}

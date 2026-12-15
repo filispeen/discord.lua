@@ -276,4 +276,47 @@ return {
         bot:reload_extension(ext_name)
         assert.equals("ext-v2", bot.commands.ext_ver())
     end)
+
+    it("handles Luvit require via uv.cwd() and 'No such module' errors cleanly", function()
+        tmp_dir = make_tmp_dir("luvit_req")
+        local sub_dir = tmp_dir .. "/cogs"
+        os.execute("mkdir -p '" .. sub_dir .. "'")
+        write_file(sub_dir .. "/music.lua", "error('should not use loadfile when Luvit require succeeds')")
+
+        local saved_mock_luv = package.loaded["mock_luv"]
+        local abs_target = sub_dir .. "/music.lua"
+        local load_count = 0
+        package.loaded["mock_luv"] = {
+            cwd = function() return tmp_dir end,
+        }
+        package.preload[abs_target] = function()
+            load_count = load_count + 1
+            local discord = require("init")
+            return discord.cog("LuvitMusic", {
+                commands = { luvit_ver = function() return "v" .. tostring(load_count) end },
+            })
+        end
+
+        -- Simulate Luvit's relative dir call from cwd
+        local saved_fs = package.loaded["fs"]
+        package.loaded["fs"] = {
+            readdirSync = function() return { "music.lua" } end,
+        }
+
+        local ok, err = pcall(function()
+            local bot = Bot.new()
+            local loaded = bot:load_cogs("./cogs")
+            assert.same({ "LuvitMusic" }, loaded)
+            assert.equals("v1", bot.commands.luvit_ver())
+
+            bot:reload_cog("LuvitMusic")
+            assert.equals("v2", bot.commands.luvit_ver())
+        end)
+
+        package.loaded["fs"] = saved_fs
+        package.loaded["mock_luv"] = saved_mock_luv
+        package.preload[abs_target] = nil
+        package.loaded[abs_target] = nil
+        assert.is_true(ok, tostring(err))
+    end)
 end)

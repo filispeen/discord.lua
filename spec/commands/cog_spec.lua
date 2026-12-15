@@ -687,4 +687,36 @@ describe("Declarative Cog (discord.cog)", function()
         bot:emit("ready")
         assert.equals(1, hits)
     end)
+
+    it("inherits cog-level contexts and integration_types with false opt-out", function()
+        local bot = Bot.new()
+        local cog = discord.cog("GuildOnly", {
+            contexts = { enums.INTERACTION_CONTEXT.GUILD },
+            integration_types = { 0 },
+            slash = {
+                play = { description = "Play", run = function() end },
+                dm_ok = { description = "DM OK", contexts = false, run = function() end },
+            },
+            groups = {
+                cfg = {
+                    description = "Config",
+                    commands = {
+                        show = { description = "Show", run = function() end },
+                    },
+                },
+            },
+        })
+
+        bot:add_cog(cog)
+        local play = bot.command_tree:get("play", nil, 1)
+        assert.same({ enums.INTERACTION_CONTEXT.GUILD }, play.contexts)
+        assert.same({ 0 }, play.integration_types)
+
+        local dm_ok = bot.command_tree:get("dm_ok", nil, 1)
+        assert.is_nil(dm_ok.contexts)
+        assert.same({ 0 }, dm_ok.integration_types)
+
+        local cfg = bot.command_tree:get("cfg", nil, 1)
+        assert.same({ enums.INTERACTION_CONTEXT.GUILD }, cfg.contexts)
+    end)
 end)
