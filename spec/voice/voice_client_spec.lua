@@ -497,6 +497,94 @@ describe("VoiceClient", function()
 
             assert.is_not_nil(success)
         end)
+
+        it("should encode and send packet via udp without a DAVE session", function()
+            local sent = {}
+            client.state.encoder = {
+                encode = function(_self, pcm)
+                    return "opus:" .. tostring(pcm)
+                end,
+            }
+            client.udp = {
+                send = function(_self, data)
+                    table.insert(sent, data)
+                    return true, nil
+                end,
+            }
+
+            local ok, err = client:send_audio_packet("pcm-frame", true)
+            assert.is_true(ok)
+            assert.is_nil(err)
+            assert.same({ "opus:pcm-frame" }, sent)
+        end)
+
+        it("should encode and send packet without error when DAVE is not ready", function()
+            local sent = {}
+            client.state.encoder = {
+                encode = function(_self, pcm)
+                    return "opus:" .. tostring(pcm)
+                end,
+            }
+            client.gateway = {
+                state = {
+                    dave_session = {
+                        ready = function(_self)
+                            return false
+                        end,
+                        encrypt_opus = function()
+                            error("encrypt_opus should not be called when DAVE is not ready")
+                        end,
+                    },
+                },
+            }
+            client.udp = {
+                send = function(_self, data)
+                    table.insert(sent, data)
+                    return true, nil
+                end,
+            }
+
+            local ok, err = client:send_audio_packet("pcm-frame", true)
+            assert.is_true(ok)
+            assert.is_nil(err)
+            assert.same({ "opus:pcm-frame" }, sent)
+        end)
+
+        it("should encrypt encoded packet when DAVE is ready", function()
+            local sent = {}
+            local encrypt_calls = {}
+            client.state.ssrc = 42
+            client.state.encoder = {
+                encode = function(_self, pcm)
+                    return "opus:" .. tostring(pcm)
+                end,
+            }
+            client.gateway = {
+                state = {
+                    dave_session = {
+                        ready = function(_self)
+                            return true
+                        end,
+                        encrypt_opus = function(_self, ssrc, packet)
+                            table.insert(encrypt_calls, { ssrc = ssrc, packet = packet })
+                            return "enc:" .. packet
+                        end,
+                    },
+                },
+            }
+            client.udp = {
+                send = function(_self, data)
+                    table.insert(sent, data)
+                    return true, nil
+                end,
+            }
+
+            local ok, err = client:send_audio_packet("pcm-frame", true)
+            assert.is_true(ok)
+            assert.is_nil(err)
+            assert.same({ { ssrc = 42, packet = "opus:pcm-frame" } }, encrypt_calls)
+            assert.same({ "enc:opus:pcm-frame" }, sent)
+        end)
     end)
 
     describe("Recording", function()

@@ -45,6 +45,17 @@ local function option_to_dict(option)
     return result
 end
 
+local function format_permissions(value)
+    if type(value) == "table" and value.value ~= nil then
+        value = value.value
+    end
+    if type(value) == "number" then
+        if value == 0 then return "0" end
+        return string.format("%.0f", value)
+    end
+    return tostring(value)
+end
+
 ApplicationCommand.TYPE_CHAT_INPUT = 1
 ApplicationCommand.TYPE_USER = 2
 ApplicationCommand.TYPE_MESSAGE = 3
@@ -104,7 +115,7 @@ function ApplicationCommand:to_dict()
         if self[field] ~= nil then dict[field] = self[field] end
     end
     if self.default_member_permissions ~= nil then
-        dict.default_member_permissions = tostring(self.default_member_permissions)
+        dict.default_member_permissions = format_permissions(self.default_member_permissions)
     end
     return dict
 end

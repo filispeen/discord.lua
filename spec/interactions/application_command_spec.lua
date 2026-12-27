@@ -4,6 +4,7 @@
 require("spec_helper")
 
 local ApplicationCommand = require("./interactions/application_command")
+local Permissions = require("./models/permission").Permissions
 
 describe("ApplicationCommand", function()
     it("serializes a command with no options", function()
@@ -65,5 +66,36 @@ describe("ApplicationCommand", function()
         assert.equals(ApplicationCommand.TYPE_USER, dict.type)
         assert.is_nil(dict.description)
         assert.is_nil(dict.description_localizations)
+    end)
+
+    it("serializes high default_member_permissions numbers without scientific notation", function()
+        local cases = {
+            { value = Permissions.SET_VOICE_CHANNEL_STATUS, expected = "281474976710656" },
+            { value = Permissions.BYPASS_SLOWMODE, expected = "4503599627370496" },
+            { value = Permissions.all().value, expected = string.format("%.0f", Permissions.all().value) },
+        }
+
+        for _, case in ipairs(cases) do
+            local cmd = ApplicationCommand.new("mod", "Mod command")
+            cmd.default_member_permissions = case.value
+
+            local dict = cmd:to_dict()
+            assert.equals(case.expected, dict.default_member_permissions)
+            assert.is_nil(dict.default_member_permissions:find("[eE]"))
+        end
+    end)
+
+    it("serializes Permissions objects, zero, and strings for default_member_permissions", function()
+        local obj_cmd = ApplicationCommand.new("mod", "Mod command")
+        obj_cmd.default_member_permissions = Permissions.new(Permissions.BYPASS_SLOWMODE)
+        assert.equals("4503599627370496", obj_cmd:to_dict().default_member_permissions)
+
+        local zero_cmd = ApplicationCommand.new("mod", "Mod command")
+        zero_cmd.default_member_permissions = 0
+        assert.equals("0", zero_cmd:to_dict().default_member_permissions)
+
+        local str_cmd = ApplicationCommand.new("mod", "Mod command")
+        str_cmd.default_member_permissions = "4503599627370496"
+        assert.equals("4503599627370496", str_cmd:to_dict().default_member_permissions)
     end)
 end)

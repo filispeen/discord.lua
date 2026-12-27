@@ -739,71 +739,13 @@ function VoiceClient:send_audio_packet(data, encode)
         end
 
         local dave_session = self.gateway and self.gateway.state and self.gateway.state.dave_session
-        local dave_ready = dave_session and dave_session:ready()
-
-        -- if self.__debug_pkt_count == nil then
-        --     self.__debug_pkt_count = 0
-        -- end
-        -- self.__debug_pkt_count = self.__debug_pkt_count + 1
-        -- if self.__debug_pkt_count <= 3 then
-        --     print(
-        --         "send_audio_packet", self.__debug_pkt_count,
-        --         "ssrc:", state.ssrc,
-        --         "opus_bytes:", #opus_packet,
-        --         "dave_ready:", dave_ready
-        --     )
-        -- end
-
-        -- After the first 3 packets confirmed DAVE was ready, if it
-        -- ever flips to false during an otherwise-active playback
-        -- stream, this specific packet goes out UNENCRYPTED (see the
-        -- dave_ready check below). A receiving client that expects an
-        -- established E2EE session may reject or fail to decode such a
-        -- packet (protocol frame check / passthrough mismatch, see
-        -- dave_protocol.md's Protocol Frame Check section), which would
-        -- surface as exactly the kind of brief audible glitch reported.
-        if self.__debug_pkt_count > 3 and not dave_ready then
-            print(string.format(
-                "DAVE READY FLIPPED FALSE mid-playback, packet #%d at %s: sending UNENCRYPTED",
-                self.__debug_pkt_count, os.date("%H:%M:%S")
-            ))
-        end
-
-        if dave_session and dave_ready then
+        if dave_session and dave_session:ready() then
             local ciphertext, dave_err = dave_session:encrypt_opus(state.ssrc, opus_packet)
             if not ciphertext then
                 return false, dave_err
             end
             opus_packet = ciphertext
         end
-
-        -- Content-dependent size tracking: a pure test tone encodes to
-        -- small, essentially constant-size Opus frames (observed 84-170
-        -- bytes), but real music with loud/complex passages can push
-        -- VBR Opus frame sizes much higher, which after RTP header (12
-        -- bytes) + DAVE overhead (see dave_protocol.md Payload Format:
-        -- 8 byte truncated auth tag + ULEB128 nonce + range data + 1
-        -- size byte + 2 byte magic marker) could approach or exceed a
-        -- path MTU. Any UDP datagram that ends up IP-fragmented is far
-        -- more loss-prone in practice (many middleboxes/SFUs drop
-        -- fragments outright), and this would show up as exactly a
-        -- content-dependent glitch: fine on a pure tone, occasional
-        -- drops on a real song, with nothing wrong in our own
-        -- timing/encryption/session logic (all already confirmed clean
-        -- in prior rounds). This logs the wire size (RTP header + final
-        -- opus_packet, whether DAVE-encrypted or not) whenever it is
-        -- unusually large, to check whether such spikes exist at all
-        -- and whether they line up with when glitches are heard.
-        -- local wire_bytes = 12 + #opus_packet
-        -- if self.__max_wire_bytes == nil or wire_bytes > self.__max_wire_bytes then
-        --     self.__max_wire_bytes = wire_bytes
-        --     if wire_bytes > 300 then
-        --         print(string.format(
-        --             "AUDIO PACKET SIZE new max: wire_bytes=%d (opus=%d) packet#=%d at %s",
-        --             wire_bytes, #opus_packet, self.__debug_pkt_count, os.date("%H:%M:%S")
-        --         ))
-        --     end
-        -- end
 
         -- Send via UDP
         if not self.udp then

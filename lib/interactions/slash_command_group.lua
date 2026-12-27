@@ -91,6 +91,17 @@ function SlashCommandGroup:collect_checks(path)
     return checks
 end
 
+local function format_permissions(value)
+    if type(value) == "table" and value.value ~= nil then
+        value = value.value
+    end
+    if type(value) == "number" then
+        if value == 0 then return "0" end
+        return string.format("%.0f", value)
+    end
+    return tostring(value)
+end
+
 local function sorted_keys(tbl)
     local keys = {}
     for k in pairs(tbl) do keys[#keys + 1] = k end
@@ -126,7 +137,7 @@ function SlashCommandGroup:to_dict()
     }
     copy_command_fields(result, self)
     if result.default_member_permissions ~= nil then
-        result.default_member_permissions = tostring(result.default_member_permissions)
+        result.default_member_permissions = format_permissions(result.default_member_permissions)
     end
     return result
 end

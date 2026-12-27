@@ -4,6 +4,7 @@
 require("spec_helper")
 
 local SlashCommandGroup = require("./interactions/slash_command_group")
+local Permissions = require("./models/permission").Permissions
 
 describe("SlashCommandGroup", function()
     describe("SlashCommandGroup.new", function()
@@ -116,6 +117,25 @@ describe("SlashCommandGroup", function()
             assert.equals("international", dict.options[1].name)
             assert.equals(1, #dict.options[1].options)
             assert.equals("aloha", dict.options[1].options[1].name)
+        end)
+
+        it("formats default_member_permissions without scientific notation", function()
+            local num_group = SlashCommandGroup.new("mod", "Moderation", {
+                default_member_permissions = Permissions.BYPASS_SLOWMODE,
+            })
+            local num_dict = num_group:to_dict()
+            assert.equals("4503599627370496", num_dict.default_member_permissions)
+            assert.is_nil(num_dict.default_member_permissions:find("[eE]"))
+
+            local obj_group = SlashCommandGroup.new("mod", "Moderation", {
+                default_member_permissions = Permissions.new(Permissions.BYPASS_SLOWMODE),
+            })
+            assert.equals("4503599627370496", obj_group:to_dict().default_member_permissions)
+
+            local str_group = SlashCommandGroup.new("mod", "Moderation", {
+                default_member_permissions = "4503599627370496",
+            })
+            assert.equals("4503599627370496", str_group:to_dict().default_member_permissions)
         end)
     end)
 end)
