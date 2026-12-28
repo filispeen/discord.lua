@@ -196,4 +196,14 @@ M.MENU_ACTION_ITEM_STYLE = {
     LINK = 3,
 }
 
+M.SEARCH_SORT_BY = {
+    TIMESTAMP = "timestamp",
+    RELEVANCE = "relevance",
+}
+
+M.SEARCH_SORT_ORDER = {
+    ASC = "asc",
+    DESC = "desc",
+}
+
 return M

@@ -179,4 +179,39 @@ describe("Route parity endpoints", function()
         assert.equals("enable widget", calls[2].opts.reason)
         assert.equals("a.txt", calls[3].payload.attachments[1].filename)
     end)
+
+    it("encodes guild message search with repeated keys, strict comma escaping, and no internal options", function()
+        local http, calls = fake_http()
+        local route = Route.new(http)
+
+        route:search_guild_messages("g1", {
+            content = "hello, world!",
+            channel_id = { "c1", "c2", "c3" },
+            author_id = "u1",
+            has = { "link", "file" },
+            pinned = true,
+            include_nsfw = false,
+            limit = 10,
+            sort_by = "timestamp",
+            sort_order = "desc",
+            wait_for_index = true,
+            max_index_retries = 5,
+        })
+
+        local ep = calls[1].endpoint
+        assert.is_truthy(ep:find("^/guilds/g1/messages/search%?"))
+        assert.is_truthy(ep:find("channel_id=c1&channel_id=c2&channel_id=c3", 1, true))
+        assert.is_truthy(ep:find("author_id=u1", 1, true))
+        assert.is_truthy(ep:find("has=link&has=file", 1, true))
+        assert.is_truthy(ep:find("content=hello%%2C%%20world%%21", 1, false) or ep:find("content=hello%2C%20world%21", 1, true))
+        assert.is_truthy(ep:find("pinned=true", 1, true))
+        assert.is_truthy(ep:find("include_nsfw=false", 1, true))
+        assert.is_truthy(ep:find("limit=10", 1, true))
+        assert.is_nil(ep:find("wait_for_index", 1, true))
+        assert.is_nil(ep:find("max_index_retries", 1, true))
+
+        -- Verify get_entitlements still uses comma-delimited sku_ids
+        route:get_entitlements("app1", { sku_ids = { "s1", "s2" } })
+        assert.equals("/applications/app1/entitlements?sku_ids=s1,s2", calls[2].endpoint)
+    end)
 end)

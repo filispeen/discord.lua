@@ -98,11 +98,18 @@ local function encode_endpoint(endpoint)
     end
     if query == "" then return table.concat(encoded_path, "/") end
     local pairs_list = {}
+    local idx = 0
     for pair in query:gmatch("[^&]+") do
+        idx = idx + 1
         local key, value = pair:match("^([^=]*)=?(.*)$")
-        pairs_list[#pairs_list + 1] = { key = key, value = value }
+        pairs_list[#pairs_list + 1] = { key = key, value = value, idx = idx }
     end
-    table.sort(pairs_list, function(a, b) return a.key < b.key end)
+    table.sort(pairs_list, function(a, b)
+        if a.key == b.key then
+            return a.idx < b.idx
+        end
+        return a.key < b.key
+    end)
     local encoded_query = {}
     for _, pair in ipairs(pairs_list) do
         encoded_query[#encoded_query + 1] = encode_component(pair.key) .. "=" .. encode_component(pair.value)
@@ -388,6 +395,12 @@ end
 -- DELETE wrapper
 function Client:delete(endpoint, options)
     return self:request("DELETE", endpoint, options)
+end
+
+-- Sleep helper delegating to self._sleep or the coroutine timer sleep.
+function Client:sleep(seconds)
+    local sleep_fn = self._sleep or sleep
+    return sleep_fn(seconds)
 end
 
 -- Check rate limit and wait if necessary

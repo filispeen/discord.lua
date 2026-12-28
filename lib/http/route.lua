@@ -60,6 +60,73 @@ local function query_string(params)
     return "?" .. table.concat(parts, "&")
 end
 
+local function encode_strict_query_part(value)
+    return (tostring(value):gsub("[^%w%-%._~]", function(char)
+        return string.format("%%%02X", string.byte(char))
+    end))
+end
+
+local SEARCH_MESSAGE_PARAMS = {
+    limit = true,
+    offset = true,
+    max_id = true,
+    min_id = true,
+    slop = true,
+    content = true,
+    mention_everyone = true,
+    pinned = true,
+    sort_by = true,
+    sort_order = true,
+    include_nsfw = true,
+    channel_id = true,
+    author_type = true,
+    author_id = true,
+    mentions = true,
+    mentions_role_id = true,
+    replied_to_user_id = true,
+    replied_to_message_id = true,
+    has = true,
+    embed_type = true,
+    embed_provider = true,
+    link_hostname = true,
+    attachment_filename = true,
+    attachment_extension = true,
+}
+
+local function repeated_query_string(params, allowed_keys)
+    if not params then
+        return ""
+    end
+    local keys = {}
+    for key, value in pairs(params) do
+        if value ~= nil and (allowed_keys == nil or allowed_keys[key]) then
+            keys[#keys + 1] = key
+        end
+    end
+    if #keys == 0 then
+        return ""
+    end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local parts = {}
+    for _, key in ipairs(keys) do
+        local value = params[key]
+        local encoded_key = encode_strict_query_part(key)
+        if type(value) == "table" then
+            for _, item in ipairs(value) do
+                if item ~= nil then
+                    parts[#parts + 1] = encoded_key .. "=" .. encode_strict_query_part(item)
+                end
+            end
+        else
+            parts[#parts + 1] = encoded_key .. "=" .. encode_strict_query_part(value)
+        end
+    end
+    if #parts == 0 then
+        return ""
+    end
+    return "?" .. table.concat(parts, "&")
+end
+
 local function make_target_users_file_part(target_users_file)
     if type(target_users_file) == "table" then
         return {
@@ -185,6 +252,10 @@ end
 
 function Route:create_guild_channel(guild_id, payload, reason)
     return self.http:post("/guilds/" .. guild_id .. "/channels", payload, opts_with_reason(reason))
+end
+
+function Route:search_guild_messages(guild_id, params)
+    return self.http:get("/guilds/" .. guild_id .. "/messages/search" .. repeated_query_string(params, SEARCH_MESSAGE_PARAMS))
 end
 
 -- Members
