@@ -7,6 +7,8 @@
 --     opts.url: string - media URL (attachment:// or https://)
 --     opts.description: string or nil - alt text, up to 1024 characters
 --     opts.spoiler: boolean or nil - defaults to false
+--     opts.size: integer or nil - THUMBNAIL_SIZE (0..4)
+--     opts.id: integer or nil - optional component id
 --
 --   thumbnail:to_component() -> table
 --     Serializes to the Discord Thumbnail component payload (type 11).
@@ -26,10 +28,18 @@ function Thumbnail.new(opts)
     if opts.description ~= nil and #tostring(opts.description) > 1024 then
         error("description must be 1024 characters or fewer")
     end
+    if opts.size ~= nil then
+        if type(opts.size) ~= "number" or math.floor(opts.size) ~= opts.size
+            or opts.size < 0 or opts.size > 4 then
+            error("Thumbnail size must be an integer between 0 and 4", 0)
+        end
+    end
 
     self.url = opts.url
     self.description = opts.description
     self.spoiler = opts.spoiler or false
+    self.size = opts.size
+    self.id = opts.id
 
     return self
 end
@@ -41,8 +51,14 @@ function Thumbnail:to_component()
         spoiler = self.spoiler,
     }
 
+    if self.id ~= nil then
+        component.id = self.id
+    end
     if self.description ~= nil then
         component.description = self.description
+    end
+    if self.size ~= nil then
+        component.size = self.size
     end
 
     return component

@@ -5,7 +5,7 @@
 -- Public Contract:
 --   Section.new(opts) -> section
 --     opts.components: array of TextDisplay items, 1 to 3
---     opts.accessory: a Thumbnail or Button item, required
+--     opts.accessory: a Thumbnail, Button, or OverflowMenu item, required
 --
 --   section:to_component() -> table
 --     Serializes to the Discord Section component payload (type 9).
@@ -29,7 +29,7 @@ function Section.new(opts)
         error("Section accepts at most " .. MAX_TEXT_DISPLAYS .. " components")
     end
     if opts.accessory == nil then
-        error("Section requires an accessory (Thumbnail or Button)")
+        error("Section requires an accessory (Thumbnail, Button, or OverflowMenu)")
     end
 
     self.components = components

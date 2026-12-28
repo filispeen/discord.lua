@@ -20,7 +20,9 @@ end
 
 function ActionRow:add_item(item)
     if type(item) ~= "table" or type(item.to_component) ~= "function" then error("ActionRow item must be a UI component", 0) end
-    if item.type ~= "button" and item.type ~= "select" then error("ActionRow supports Button and Select items only", 0) end
+    if item.type ~= "button" and item.type ~= "select" and item.type ~= "overflow_menu" then
+        error("ActionRow supports Button, Select, and OverflowMenu items only", 0)
+    end
     if self:width() + (item.width or 1) > 5 then error("ActionRow cannot exceed width 5", 0) end
     item.row = nil
     item.parent = self

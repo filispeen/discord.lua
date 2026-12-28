@@ -87,6 +87,9 @@ local M = {
         Separator = require("./lib/ui/separator"),
         MediaGallery = require("./lib/ui/media_gallery"),
         Label = require("./lib/ui/label"),
+        Collapsible = require("./lib/ui/collapsible"),
+        OverflowMenu = require("./lib/ui/overflow_menu"),
+        MenuActionItem = require("./lib/ui/menu_action_item"),
     },
 }
 

@@ -5,7 +5,7 @@
 -- Public Contract:
 --   Container.new(opts) -> container
 --     opts.components: array of items with :to_component() (TextDisplay,
---     Section, MediaGallery, Separator, or a View's action rows), required.
+--     Section, MediaGallery, Separator, Collapsible, or ActionRow), required.
 --     opts.accent_color: number or nil - a color int shown as a left border
 --     opts.spoiler: boolean or nil - defaults to false
 --

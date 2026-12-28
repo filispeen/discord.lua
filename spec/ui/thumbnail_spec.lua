@@ -38,4 +38,38 @@ describe("Thumbnail", function()
         assert.equals("An image", component.description)
         assert.is_true(component.spoiler)
     end)
+
+    it("supports THUMBNAIL_SIZE values (0..4) and optional id", function()
+        local enums = require("./core/enums")
+        local sizes = {
+            enums.THUMBNAIL_SIZE.LARGE_RESPONSIVE,
+            enums.THUMBNAIL_SIZE.LARGE,
+            enums.THUMBNAIL_SIZE.MEDIUM_RESPONSIVE,
+            enums.THUMBNAIL_SIZE.MEDIUM,
+            enums.THUMBNAIL_SIZE.SMALL,
+        }
+        for idx, size in ipairs(sizes) do
+            local thumb = Thumbnail.new({
+                url = "https://example.com/img.png",
+                size = size,
+                id = idx,
+            })
+            local payload = thumb:to_component()
+            assert.equals(size, payload.size)
+            assert.equals(idx, payload.id)
+        end
+
+        assert.has_error(function()
+            Thumbnail.new({ url = "https://example.com/img.png", size = -1 })
+        end)
+        assert.has_error(function()
+            Thumbnail.new({ url = "https://example.com/img.png", size = 5 })
+        end)
+        assert.has_error(function()
+            Thumbnail.new({ url = "https://example.com/img.png", size = 1.5 })
+        end)
+        assert.has_error(function()
+            Thumbnail.new({ url = "https://example.com/img.png", size = "small" })
+        end)
+    end)
 end)

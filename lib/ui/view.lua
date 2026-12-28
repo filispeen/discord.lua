@@ -111,14 +111,11 @@ local function find_recursive(items, custom_id)
             if item.custom_id == custom_id then
                 return item
             end
-            if item.accessory and item.accessory.custom_id == custom_id then
-                return item.accessory
-            end
-            if item.component and item.component.custom_id == custom_id then
-                return item.component
-            end
-            local found = find_recursive(item.items, custom_id)
+            local found = (item.accessory and find_recursive({ item.accessory }, custom_id))
+                or (item.component and find_recursive({ item.component }, custom_id))
+                or find_recursive(item.items, custom_id)
                 or find_recursive(item.components, custom_id)
+                or find_recursive(item.groups, custom_id)
             if found then
                 return found
             end
@@ -127,8 +124,30 @@ local function find_recursive(items, custom_id)
     return nil
 end
 
+local function has_v2_recursive(items)
+    for _, item in ipairs(items or {}) do
+        if type(item) == "table" then
+            if item.v2 == true or item.is_v2_component == true then
+                return true
+            end
+            if (item.accessory and has_v2_recursive({ item.accessory }))
+                or (item.component and has_v2_recursive({ item.component }))
+                or has_v2_recursive(item.items)
+                or has_v2_recursive(item.components)
+                or has_v2_recursive(item.groups) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function View:find_item(custom_id)
     return find_recursive(self.items, custom_id)
+end
+
+function View:has_v2()
+    return has_v2_recursive(self.items)
 end
 
 function View:start_timeout()

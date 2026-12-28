@@ -182,4 +182,18 @@ M.COMPONENT_TYPE = {
     COLOR_PICKER = 28,
 }
 
+M.THUMBNAIL_SIZE = {
+    LARGE_RESPONSIVE = 0,
+    LARGE = 1,
+    MEDIUM_RESPONSIVE = 2,
+    MEDIUM = 3,
+    SMALL = 4,
+}
+
+M.MENU_ACTION_ITEM_STYLE = {
+    DEFAULT = 1,
+    DANGER = 2,
+    LINK = 3,
+}
+
 return M
