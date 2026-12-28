@@ -34,7 +34,11 @@ The client maintains channel, member, role, message, and voice-state stores as i
 
 ## Application and REST helpers
 
-The client exposes REST-backed helpers for applications, application emojis, role connection metadata, SKUs and entitlements, templates, widgets, and other model operations. They require an HTTP client and raise when called before setup. For domain-specific operations, use the documented model methods where a model is available.
+The client exposes REST-backed helpers for applications, application emojis, role connection metadata, SKUs and entitlements (`fetch_skus()`, `fetch_entitlements(opts)`, `fetch_entitlement(entitlement_id)`, `iter_entitlements(opts)`, `create_test_entitlement(...)`, `fetch_subscription(sku_id, subscription_id)`), templates, widgets, and other model operations. They require an HTTP client and raise when called before setup. For domain-specific operations, use the documented model methods where a model is available.
+
+### `Client:fetch_entitlement(entitlement_id)`
+
+Fetches a single entitlement via `GET /applications/{application_id}/entitlements/{entitlement_id}` and returns a typed `Entitlement` model with `self.http` attached.
 
 ## Gateway dispatches
 

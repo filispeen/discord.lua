@@ -42,10 +42,10 @@ bot:run(token)
 
 ## View items
 
-`View.new({ timeout = milliseconds })` owns its items. Use `view:add(item)`, `view:remove(item_or_custom_id)`, `view:find_item(custom_id)`, `view:clear()`, and `view:stop()`.
+`View.new({ timeout = milliseconds })` owns its items. Use `view:add(item)`, `view:remove(item_or_custom_id)`, `view:find_item(custom_id)`, `view:has_v2()`, `view:clear()`, and `view:stop()`.
 
-The callback dispatcher first searches active views for an item with the interaction custom ID and invokes `item.callback(ctx)` when present; it then falls back to the callback registered with `Bot:interaction`.
+The callback dispatcher first searches active views for an item with the interaction custom ID (recursing into `ActionRow`, `Section.accessory`, `Container`, `Collapsible`, and `OverflowMenu` groups) and invokes `item.callback(ctx)` when present; it then falls back to the callback registered with `Bot:interaction`.
 
-Button, select, input, modal, and Components v2 items are constructed from their respective modules under `discord.lua/lib/ui/`. Each intended item has `to_component()`; `View:to_components()` returns the payload shape accepted by interaction response options.
+Button, select, input, modal, and Components v2 items (including `ColorPicker`, `FileUpload` with `file_types`, `Thumbnail` with `size`, `Collapsible`, `OverflowMenu`, and `MenuActionItem`) are exported on `discord.ui` and available under `discord.lua/lib/ui/`. Each item has `to_component()`; `View:to_components()` returns the payload shape accepted by interaction response options. When `view:has_v2()` returns `true`, pass `flags = 32768` (`IS_COMPONENTS_V2`) when sending the message.
 
 Use Discord's [message components documentation](https://discord.com/developers/docs/components/overview) for protocol limits and component types not enforced by this library.

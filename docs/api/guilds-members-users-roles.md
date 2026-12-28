@@ -24,6 +24,12 @@ Creates and returns a `ScheduledEvent`.
 
 Optional fields include `end_time`, `description`, `privacy_level`, `entity_type`, and `reason`. Raises when required values or HTTP are absent.
 
+### `Guild:search_messages(opts)`
+
+Searches guild messages via `GET /guilds/{guild.id}/messages/search`. Accepts all Discord v10 search query parameters, including scalar filters (`limit`, `offset`, `max_id`, `min_id`, `slop`, `content`, `mention_everyone`, `pinned`, `sort_by`, `sort_order`, `include_nsfw`) and repeatable array filters (`channel_id`, `author_type`, `author_id`, `mentions`, `mentions_role_id`, `replied_to_user_id`, `replied_to_message_id`, `has`, `embed_type`, `embed_provider`, `link_hostname`, `attachment_filename`, `attachment_extension`).
+
+When Discord returns HTTP `202` (`code = 110000`, index not ready), the method waits `retry_after` seconds and retries up to `opts.max_index_retries` (default `3`) while `opts.wait_for_index` is not `false`. If indexing is still in progress after retries or `wait_for_index = false`, it returns `{ indexing = true, documents_indexed = ..., retry_after = ..., total_results = 0, messages = {}, groups = {}, threads = {}, members = {} }`. On `200 OK`, it returns `{ messages, groups, threads, members, total_results, doing_deep_historical_index, documents_indexed, indexing = false }` with typed `Message` and `Thread` models.
+
 Guild also exposes REST-backed automod, channel, role, emoji, sticker, soundboard, template, widget, integration, stage-instance, welcome-screen, and scheduled-event operations implemented in its source.
 
 ## `Member`

@@ -21,7 +21,7 @@ bot:slash_command("echo", {
 })
 ```
 
-Each option needs a string `name` and numeric `type`. `description`, `required`, `choices`, and `autocomplete` are passed through when serializing the command. Use `ctx:get_arg(name, default)` for optional values and `ctx:require_arg(name)` for required values.
+Each option needs a string `name` and numeric `type`. `description`, `required`, `choices`, `autocomplete`, and attachment `file_types` (up to 10 entries such as `"image"`, `"video"`, `"audio"`, or dot-prefixed extensions like `".pdf"` via `discord.option.attachment`) are passed through when serializing the command. Use `ctx:get_arg(name, default)` for optional values and `ctx:require_arg(name)` for required values.
 
 ## Guild-scoped commands
 
