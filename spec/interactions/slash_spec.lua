@@ -465,5 +465,46 @@ describe("SlashCommandContext", function()
             assert.same({}, empty1.entitlements)
             assert.not_equals(empty1.entitlements, empty2.entitlements)
         end)
+
+        it("auto-sets IS_COMPONENTS_V2 flag when sending V2 views via respond, edit, or followup", function()
+            local View = require("./ui/view")
+            local Button = require("./ui/button")
+            local Collapsible = require("./ui/collapsible")
+            local TextDisplay = require("./ui/text_display")
+            local calls = {}
+            local client = {
+                application_id = "app1",
+                rest = {
+                    create_interaction_response = function(_self, _id, _tok, payload)
+                        calls[#calls + 1] = { kind = "create", payload = payload }
+                    end,
+                    edit_interaction_response = function(_self, _app_id, _tok, payload)
+                        calls[#calls + 1] = { kind = "edit", payload = payload }
+                    end,
+                    create_followup_message = function(_self, _app_id, _tok, payload)
+                        calls[#calls + 1] = { kind = "followup", payload = payload }
+                        return { id = "m1" }
+                    end,
+                },
+            }
+
+            local v2_view = View.new()
+            v2_view:add(Collapsible.new({
+                items = { { label = "Details", components = { TextDisplay.new({ content = "Body" }) } } },
+            }))
+            local v1_view = View.new()
+            v1_view:add(Button.new({ label = "Click", custom_id = "btn_1" }))
+
+            local ctx = slash.new({ id = "10", token = "t10", data = { name = "v2", options = {} } }, client)
+            ctx:respond(nil, { view = v2_view, ephemeral = true })
+            ctx:edit(nil, { view = v2_view })
+            ctx:send_followup(nil, { view = v2_view })
+            ctx:send_followup("plain", { view = v1_view })
+
+            assert.equals(32768 + 64, calls[1].payload.data.flags)
+            assert.equals(32768, calls[2].payload.flags)
+            assert.equals(32768, calls[3].payload.flags)
+            assert.is_nil(calls[4].payload.flags)
+        end)
     end)
 end)

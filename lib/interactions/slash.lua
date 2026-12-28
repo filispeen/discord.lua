@@ -336,6 +336,9 @@ function M.SlashCommandContext:respond(content, opts)
     local components = normalize_components(opts.components, opts.view)
     if components then
         data.components = components
+        if opts.view and type(opts.view.has_v2) == "function" and opts.view:has_v2() then
+            data.flags = bitwise.bor(data.flags or 0, 32768)
+        end
     end
     if opts.poll then
         data.poll = type(opts.poll.to_dict) == "function" and opts.poll:to_dict() or opts.poll
@@ -449,6 +452,9 @@ function M.SlashCommandContext:edit(content, opts)
     local components = normalize_components(opts.components, opts.view)
     if components then
         payload.components = components
+        if opts.view and type(opts.view.has_v2) == "function" and opts.view:has_v2() then
+            payload.flags = bitwise.bor(payload.flags or 0, 32768)
+        end
     end
     if opts.allowed_mentions then
         payload.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)
@@ -501,6 +507,9 @@ local function followup_payload(content, opts)
     local components = normalize_components(opts.components, opts.view)
     if components then
         payload.components = components
+        if opts.view and type(opts.view.has_v2) == "function" and opts.view:has_v2() then
+            payload.flags = bitwise.bor(payload.flags or 0, 32768)
+        end
     end
     if opts.allowed_mentions then
         payload.allowed_mentions = opts.allowed_mentions

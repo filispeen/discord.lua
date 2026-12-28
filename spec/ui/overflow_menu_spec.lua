@@ -218,4 +218,84 @@ describe("MenuActionItem and OverflowMenu", function()
         assert.equals(deep_item, deep_view:find_item("deep_act"))
         assert.is_nil(deep_view:find_item(nil))
     end)
+
+    it("enforces 0 groups, >8 groups, UTF-8 group label bounds, PartialEmoji, numeric custom_id, and Bot dispatch", function()
+        local PartialEmoji = require("./models/partial_emoji")
+        local Bot = require("./commands/bot")
+
+        -- 0 groups rejected in constructor and on to_component()
+        assert.has_error(function() OverflowMenu.new({ groups = {} }) end)
+        assert.has_error(function() OverflowMenu.new():to_component() end)
+
+        -- Group label bounds: 0 chars rejected, 80 UTF-8 chars allowed, 81 UTF-8 chars rejected
+        local valid_utf8_label = string.rep("\208\144", 80) -- 80 Cyrillic 'А' (160 bytes)
+        local too_long_utf8_label = string.rep("\208\144", 81)
+        local utf8_menu = OverflowMenu.new()
+        utf8_menu:add_group({
+            label = valid_utf8_label,
+            components = { MenuActionItem.new({ label = "OK", custom_id = "utf8_ok" }) },
+        })
+        assert.equals(valid_utf8_label, utf8_menu:to_component().groups[1].label)
+
+        assert.has_error(function()
+            OverflowMenu.new():add_group({
+                label = "",
+                components = { MenuActionItem.new({ label = "Empty", custom_id = "e1" }) },
+            })
+        end)
+        assert.has_error(function()
+            OverflowMenu.new():add_group({
+                label = too_long_utf8_label,
+                components = { MenuActionItem.new({ label = "Long", custom_id = "e2" }) },
+            })
+        end)
+
+        -- > 8 groups rejected even when adding 9th group
+        local nine_groups = {}
+        for i = 1, 9 do
+            nine_groups[i] = { components = { MenuActionItem.new({ label = "G" .. i, custom_id = "g" .. i }) } }
+        end
+        assert.has_error(function() OverflowMenu.new({ groups = nine_groups }) end)
+
+        -- PartialEmoji:to_dict() and numeric custom_id
+        local emoji_obj = PartialEmoji.new({ id = "998877", name = "star", animated = true })
+        local num_item = MenuActionItem.new({
+            label = "Star",
+            custom_id = 42,
+            emoji = emoji_obj,
+        })
+        local num_payload = num_item:to_component()
+        assert.equals("42", num_payload.custom_id)
+        assert.same({ id = "998877", name = "star", animated = true }, num_payload.emoji)
+
+        -- End-to-end Bot:dispatch_interaction for component_type = 26
+        local received_ctx = nil
+        local bot = Bot.new()
+        local action_item = MenuActionItem.new({
+            label = "Run Action",
+            custom_id = "overflow_action_26",
+            callback = function(ctx)
+                received_ctx = ctx
+            end,
+        })
+        local view = View.new()
+        view:add(OverflowMenu.new({
+            groups = { { label = "Tools", components = { action_item } } },
+        }))
+        bot:component(view)
+
+        local handled = bot:dispatch_interaction({
+            id = "int_26",
+            token = "tok_26",
+            type = 3,
+            data = {
+                component_type = 26,
+                custom_id = "overflow_action_26",
+            },
+        })
+        assert.is_true(handled)
+        assert.is_not_nil(received_ctx)
+        assert.equals(26, received_ctx.component_type)
+        assert.equals("overflow_action_26", received_ctx.custom_id)
+    end)
 end)
