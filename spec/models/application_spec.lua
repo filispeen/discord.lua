@@ -142,6 +142,38 @@ describe("onboarding and monetization models", function()
         assert.equals("s1", subscriptions[1].id)
     end)
 
+    it("stores extended Entitlement fields and validates required IDs on consume() and delete()", function()
+        local calls = {}
+        local http = {
+            delete = function(_, endpoint)
+                calls[#calls + 1] = endpoint
+            end,
+        }
+        local ent = Monetization.Entitlement.new({
+            id = "e2",
+            application_id = "app",
+            sku_id = "sku",
+            promotion_id = "promo_1",
+            subscription_id = "sub_1",
+            gift_code_flags = 4,
+        }, http)
+
+        assert.equals("promo_1", ent.promotion_id)
+        assert.equals("sub_1", ent.subscription_id)
+        assert.equals(4, ent.gift_code_flags)
+
+        ent:delete()
+        assert.equals("/applications/app/entitlements/e2", calls[1])
+
+        local missing_app = Monetization.Entitlement.new({ id = "e3" }, http)
+        assert.has_error(function() missing_app:consume() end)
+        assert.has_error(function() missing_app:delete() end)
+
+        local missing_id = Monetization.Entitlement.new({ application_id = "app" }, http)
+        assert.has_error(function() missing_id:consume() end)
+        assert.has_error(function() missing_id:delete() end)
+    end)
+
     it("exposes application and commerce client APIs", function()
         local calls = {}
         local http = {
