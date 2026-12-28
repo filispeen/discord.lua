@@ -816,14 +816,25 @@ function Route:get_entitlements(application_id, params)
     return self.http:get("/applications/" .. application_id .. "/entitlements" .. query_string(params))
 end
 
+local function validate_entitlement_path_id(value, label)
+    if type(value) == "number" then
+        if value ~= value or value == math.huge or value == -math.huge or math.floor(value) ~= value then
+            error(label .. " must be a valid finite integer or non-empty string", 0)
+        end
+    elseif type(value) ~= "string" then
+        error(label .. " is required for get_entitlement", 0)
+    end
+    local str = tostring(value)
+    if str == "" or str:find("[/?#%s%c%%\\]") then
+        error(label .. " must be a valid non-empty ID", 0)
+    end
+    return str
+end
+
 function Route:get_entitlement(application_id, entitlement_id)
-    if application_id == nil or tostring(application_id) == "" then
-        error("application_id is required for get_entitlement", 0)
-    end
-    if entitlement_id == nil or tostring(entitlement_id) == "" then
-        error("entitlement_id is required for get_entitlement", 0)
-    end
-    return self.http:get("/applications/" .. tostring(application_id) .. "/entitlements/" .. tostring(entitlement_id))
+    local app_id = validate_entitlement_path_id(application_id, "application_id")
+    local eid = validate_entitlement_path_id(entitlement_id, "entitlement_id")
+    return self.http:get("/applications/" .. app_id .. "/entitlements/" .. eid)
 end
 
 function Route:consume_entitlement(application_id, entitlement_id)

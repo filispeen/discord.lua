@@ -207,10 +207,27 @@ describe("Guild:search_messages", function()
         assert.has_error(function()
             guild:search_messages({ max_index_retries = -1 })
         end)
+        assert.has_error(function()
+            guild:search_messages({ max_index_retries = math.huge })
+        end)
+        assert.has_error(function()
+            guild:search_messages("bad")
+        end)
 
         local res = guild:search_messages({ content = "hi" })
         assert.same({ 1 }, sleeps)
         assert.is_false(res.indexing)
+
+        local json = require("./core/json_compat")
+        local null_guild = Guild.new({ id = "g1", name = "Guild" }, {
+            get = function()
+                return { total_results = json.null, messages = json.null, threads = json.null, members = json.null }
+            end,
+        })
+        local null_res = null_guild:search_messages({ content = "hi" })
+        assert.equals(0, null_res.total_results)
+        assert.same({}, null_res.messages)
+        assert.same({}, null_res.members)
 
         local bad_guild = Guild.new({ id = "g1", name = "Guild" }, {
             get = function() return nil end,

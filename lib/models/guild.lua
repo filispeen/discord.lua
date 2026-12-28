@@ -678,13 +678,16 @@ function Guild:search_messages(opts)
     if not self.http then
         error("Guild has no http client attached, cannot search messages", 0)
     end
+    if opts ~= nil and type(opts) ~= "table" then
+        error("search_messages opts must be a table", 0)
+    end
     opts = opts or {}
 
     local wait_for_index = opts.wait_for_index ~= false
     local max_index_retries = opts.max_index_retries ~= nil and opts.max_index_retries or 3
     if type(max_index_retries) ~= "number" or math.floor(max_index_retries) ~= max_index_retries
-        or max_index_retries < 0 then
-        error("max_index_retries must be a non-negative integer", 0)
+        or max_index_retries < 0 or max_index_retries == math.huge then
+        error("max_index_retries must be a finite non-negative integer", 0)
     end
 
     local params = {}
@@ -722,7 +725,7 @@ function Guild:search_messages(opts)
             else
                 return {
                     indexing = true,
-                    documents_indexed = data.documents_indexed,
+                    documents_indexed = data.documents_indexed ~= json.null and data.documents_indexed or nil,
                     retry_after = data.retry_after,
                     total_results = 0,
                     doing_deep_historical_index = false,
@@ -733,11 +736,13 @@ function Guild:search_messages(opts)
                 }
             end
         else
+            local raw_messages = (type(data.messages) == "table" and data.messages ~= json.null)
+                and data.messages or {}
             local messages = {}
             local groups = {}
-            for g_idx, group in ipairs(data.messages or {}) do
+            for g_idx, group in ipairs(raw_messages) do
                 local typed_group = {}
-                if type(group) == "table" then
+                if type(group) == "table" and group ~= json.null then
                     for m_idx, msg_data in ipairs(group) do
                         local msg = Message.new(msg_data, self.http)
                         typed_group[m_idx] = msg
@@ -747,20 +752,26 @@ function Guild:search_messages(opts)
                 groups[g_idx] = typed_group
             end
 
+            local raw_threads = (type(data.threads) == "table" and data.threads ~= json.null)
+                and data.threads or {}
             local threads = {}
-            for t_idx, thread_data in ipairs(data.threads or {}) do
+            for t_idx, thread_data in ipairs(raw_threads) do
                 threads[t_idx] = Thread.new(thread_data, self, self.http)
             end
 
+            local members = (type(data.members) == "table" and data.members ~= json.null)
+                and data.members or {}
+            local total_results = type(data.total_results) == "number" and data.total_results or 0
             local deep_index = data.doing_deep_historical_index == true
+            local docs_indexed = data.documents_indexed ~= json.null and data.documents_indexed or nil
             return {
                 messages = messages,
                 groups = groups,
                 threads = threads,
-                members = data.members or {},
-                total_results = data.total_results or 0,
+                members = members,
+                total_results = total_results,
                 doing_deep_historical_index = deep_index,
-                documents_indexed = data.documents_indexed,
+                documents_indexed = docs_indexed,
                 indexing = false,
             }
         end

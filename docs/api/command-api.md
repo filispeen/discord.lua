@@ -27,7 +27,7 @@ Associates an autocomplete callback with an option name and returns the command.
 
 Returns the Discord application-command representation. It is used by synchronization; do not mutate the generated table and expect it to update the command object. `ApplicationCommand.from_dict(data)` preserves current Discord permission, install/context, and localization fields. Synchronization compares nested options and localized/context fields.
 
-Option, subcommand, and subgroup tables accept applicable `name_localizations` and `description_localizations`. Choice localization remains a direct choice-table field. Attachment options (`discord.option.attachment` / type `11`) also accept `file_types` (an array of up to 10 strings such as `"image"`, `"video"`, `"audio"`, or dot-prefixed extensions like `".pdf"`), which is preserved by `ApplicationCommand:to_dict()` and `CommandTree` synchronization diffs.
+Option, subcommand, and subgroup tables accept applicable `name_localizations` and `description_localizations`. Choice localization remains a direct choice-table field. Attachment options (`discord.option.attachment` / type `11`) also accept `file_types` (a non-empty array of 1 to 10 strings such as `"image"`, `"video"`, `"audio"`, or dot-prefixed extensions like `".pdf"` without whitespace, control characters, `..`, `/`, or `\`), which is preserved by `ApplicationCommand:to_dict()` and `CommandTree` synchronization diffs.
 
 ### `Bot:user_command(options)` / `Bot:message_command(options)`
 

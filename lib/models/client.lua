@@ -272,11 +272,16 @@ end
 
 function Client:fetch_entitlement(entitlement_id)
     if not self.http then error("Client has no http client attached, cannot fetch entitlement", 0) end
-    if type(entitlement_id) ~= "string" and type(entitlement_id) ~= "number" then
-        error("entitlement_id must be a non-empty string or number", 0)
+    if type(entitlement_id) == "number" then
+        if entitlement_id ~= entitlement_id or entitlement_id == math.huge or entitlement_id == -math.huge
+            or math.floor(entitlement_id) ~= entitlement_id then
+            error("entitlement_id must be a valid finite integer or non-empty string", 0)
+        end
+    elseif type(entitlement_id) ~= "string" then
+        error("entitlement_id must be a non-empty string or integer", 0)
     end
     local eid = tostring(entitlement_id)
-    if eid == "" or eid:find("[/?#]") then
+    if eid == "" or eid:find("[/?#%s%c%%\\]") then
         error("entitlement_id must be a valid non-empty ID", 0)
     end
     local Route = require("../http/route")

@@ -38,7 +38,7 @@ The client exposes REST-backed helpers for applications, application emojis, rol
 
 ### `Client:fetch_entitlement(entitlement_id)`
 
-Fetches a single entitlement via `GET /applications/{application_id}/entitlements/{entitlement_id}` and returns a typed `Entitlement` model with `self.http` attached.
+Fetches a single entitlement via `GET /applications/{application_id}/entitlements/{entitlement_id}` and returns a typed `Entitlement` model with `self.http` attached. `entitlement_id` must be a non-empty string or finite integer without path/query or whitespace characters.
 
 ## Gateway dispatches
 

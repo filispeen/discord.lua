@@ -43,7 +43,7 @@ local function normalize_file_types(file_types)
         end
         local is_valid = ALLOWED_FILE_TYPE_CATEGORIES[entry] == true
             or (entry:sub(1, 1) == "." and #entry >= 2 and entry:sub(2, 2) ~= "."
-                and not entry:find("%s") and not entry:find("[/\\]"))
+                and not entry:find("[%s%c/\\]"))
         if not is_valid then
             error(
                 "Invalid FileUpload file_types entry at index " .. tostring(i)

@@ -44,7 +44,7 @@ Returns an array suitable for an interaction response's `components` option. Non
 
 The repository also implements `Container`, `Section`, `TextDisplay`, `MediaGallery`, `Separator`, `Thumbnail`, `Label`, `FileUpload`, `ColorPicker`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Collapsible`, `OverflowMenu`, and `MenuActionItem` (all exported on `discord.ui`).
 
-- **`FileUpload` (type 19):** accepts `file_types` (array of up to 10 strings: `"image"`, `"video"`, `"audio"`, or dot-prefixed extensions such as `".pdf"`).
+- **`FileUpload` (type 19):** accepts `file_types` (non-empty array of 1 to 10 strings: `"image"`, `"video"`, `"audio"`, or dot-prefixed extensions such as `".pdf"` without whitespace, control characters, `..`, `/`, or `\`) and `refresh_state(data)` (normalizes `json.null` to `nil`).
 - **`ColorPicker` (type 28):** modal input wrapped in `Label`, supporting `custom_id`, `required`, `default` (RGB integer `0x000000`..`0xFFFFFF`), `id`, and `refresh_state(data)` (normalizes `json.null` to `nil` while preserving `0`).
 - **`Thumbnail` (type 11):** supports `size` (`enums.THUMBNAIL_SIZE`: `LARGE_RESPONSIVE = 0`, `LARGE = 1`, `MEDIUM_RESPONSIVE = 2`, `MEDIUM = 3`, `SMALL = 4`) and optional `id`.
 - **`Collapsible` (type 24):** V2 layout container with 1 to 10 items (`label`, optional `description`, `expanded`, and 1+ child components: `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`). Allowed top-level or inside `Container`; nesting `Collapsible` or `Container` inside `Collapsible` is rejected.
