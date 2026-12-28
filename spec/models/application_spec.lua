@@ -170,6 +170,10 @@ describe("onboarding and monetization models", function()
         assert.equals("sku", entitlement.sku_id)
         assert.equals(http, entitlement.http)
         assert.equals("/applications/app/entitlements/e1", calls[4])
+
+        assert.has_error(function() client:fetch_entitlement(nil) end)
+        assert.has_error(function() client:fetch_entitlement("") end)
+        assert.has_error(function() client:fetch_entitlement("e1/bad") end)
     end)
 
     it("emits typed and cached entitlement and subscription gateway events", function()

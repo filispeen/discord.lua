@@ -183,4 +183,40 @@ describe("Guild:search_messages", function()
         assert.is_truthy(captured_url:find("channel_id=3&channel_id=1&channel_id=2", 1, true))
         assert.is_truthy(captured_url:find("content=a%2Cb", 1, true))
     end)
+
+    it("rejects invalid max_index_retries, non-table responses, and non-finite retry_after", function()
+        local sleeps = {}
+        local attempt = 0
+        local http = {
+            sleep = function(_self, seconds)
+                sleeps[#sleeps + 1] = seconds
+            end,
+            get = function()
+                attempt = attempt + 1
+                if attempt == 1 then
+                    return { code = 110000, retry_after = math.huge }
+                end
+                return { total_results = 0, messages = {} }
+            end,
+        }
+        local guild = Guild.new({ id = "g1", name = "Guild" }, http)
+
+        assert.has_error(function()
+            guild:search_messages({ max_index_retries = "3" })
+        end)
+        assert.has_error(function()
+            guild:search_messages({ max_index_retries = -1 })
+        end)
+
+        local res = guild:search_messages({ content = "hi" })
+        assert.same({ 1 }, sleeps)
+        assert.is_false(res.indexing)
+
+        local bad_guild = Guild.new({ id = "g1", name = "Guild" }, {
+            get = function() return nil end,
+        })
+        assert.has_error(function()
+            bad_guild:search_messages({ content = "hi" })
+        end)
+    end)
 end)

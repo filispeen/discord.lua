@@ -24,11 +24,14 @@ function ColorPicker.new(opts)
     opts = opts or {}
     local self = setmetatable(Item.new("color_picker"), ColorPicker)
 
+    local custom_id
     if opts.custom_id ~= nil then
-        local cid = tostring(opts.custom_id)
-        if #cid < 1 or #cid > 100 then
+        custom_id = tostring(opts.custom_id)
+        if #custom_id < 1 or #custom_id > 100 then
             error("ColorPicker custom_id must be between 1 and 100 characters", 0)
         end
+    else
+        custom_id = "color_picker_" .. tostring(math.random(1, 1e9))
     end
     if opts.required ~= nil and type(opts.required) ~= "boolean" then
         error("ColorPicker required must be a boolean", 0)
@@ -40,7 +43,7 @@ function ColorPicker.new(opts)
         end
     end
 
-    self.custom_id = opts.custom_id or ("color_picker_" .. tostring(math.random(1, 1e9)))
+    self.custom_id = custom_id
     self.required = opts.required
     self.default = opts.default
     self.id = opts.id

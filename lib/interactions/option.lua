@@ -65,6 +65,9 @@ local function normalize_file_types(file_types, kind_name, option_type)
     if count ~= max_index then
         error("option." .. kind_name .. " file_types must not have gaps", 0)
     end
+    if count == 0 then
+        error("option." .. kind_name .. " file_types must not be empty", 0)
+    end
     if count > 10 then
         error("option." .. kind_name .. " file_types supports at most 10 entries", 0)
     end
@@ -74,7 +77,8 @@ local function normalize_file_types(file_types, kind_name, option_type)
             error("Invalid file_types entry at index " .. tostring(i), 0)
         end
         local is_valid = ALLOWED_FILE_TYPE_CATEGORIES[entry] == true
-            or (entry:sub(1, 1) == "." and #entry >= 2)
+            or (entry:sub(1, 1) == "." and #entry >= 2 and entry:sub(2, 2) ~= "."
+                and not entry:find("%s") and not entry:find("[/\\]"))
         if not is_valid then
             error(
                 "Invalid file_types entry at index " .. tostring(i)

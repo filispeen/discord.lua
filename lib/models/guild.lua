@@ -682,6 +682,10 @@ function Guild:search_messages(opts)
 
     local wait_for_index = opts.wait_for_index ~= false
     local max_index_retries = opts.max_index_retries ~= nil and opts.max_index_retries or 3
+    if type(max_index_retries) ~= "number" or math.floor(max_index_retries) ~= max_index_retries
+        or max_index_retries < 0 then
+        error("max_index_retries must be a non-negative integer", 0)
+    end
 
     local params = {}
     for key, value in pairs(opts) do
@@ -698,14 +702,18 @@ function Guild:search_messages(opts)
     local attempts = 0
     while true do
         local data = route:search_guild_messages(self.id, params)
-        local is_indexing = type(data) == "table"
-            and (data.code == 110000 or (data.retry_after ~= nil and data.messages == nil))
+        if type(data) ~= "table" then
+            error("Unexpected non-table response from guild message search", 0)
+        end
+        local is_indexing = data.code == 110000 or (data.retry_after ~= nil and data.messages == nil)
 
         if is_indexing then
             if wait_for_index and attempts < max_index_retries then
                 attempts = attempts + 1
-                local delay = (type(data.retry_after) == "number" and data.retry_after > 0)
-                    and data.retry_after or 1
+                local retry_after = data.retry_after
+                local delay = (type(retry_after) == "number" and retry_after > 0
+                    and retry_after == retry_after and retry_after < math.huge)
+                    and retry_after or 1
                 if type(self.http.sleep) == "function" then
                     self.http:sleep(delay)
                 elseif type(self.http._sleep) == "function" then
@@ -727,29 +735,32 @@ function Guild:search_messages(opts)
         else
             local messages = {}
             local groups = {}
-            for g_idx, group in ipairs((type(data) == "table" and data.messages) or {}) do
+            for g_idx, group in ipairs(data.messages or {}) do
                 local typed_group = {}
-                for m_idx, msg_data in ipairs(group or {}) do
-                    local msg = Message.new(msg_data, self.http)
-                    typed_group[m_idx] = msg
-                    messages[#messages + 1] = msg
+                if type(group) == "table" then
+                    for m_idx, msg_data in ipairs(group) do
+                        local msg = Message.new(msg_data, self.http)
+                        typed_group[m_idx] = msg
+                        messages[#messages + 1] = msg
+                    end
                 end
                 groups[g_idx] = typed_group
             end
 
             local threads = {}
-            for t_idx, thread_data in ipairs((type(data) == "table" and data.threads) or {}) do
+            for t_idx, thread_data in ipairs(data.threads or {}) do
                 threads[t_idx] = Thread.new(thread_data, self, self.http)
             end
 
+            local deep_index = data.doing_deep_historical_index == true
             return {
                 messages = messages,
                 groups = groups,
                 threads = threads,
-                members = (type(data) == "table" and data.members) or {},
-                total_results = (type(data) == "table" and data.total_results) or 0,
-                doing_deep_historical_index = type(data) == "table" and data.doing_deep_historical_index == true or false,
-                documents_indexed = type(data) == "table" and data.documents_indexed or nil,
+                members = data.members or {},
+                total_results = data.total_results or 0,
+                doing_deep_historical_index = deep_index,
+                documents_indexed = data.documents_indexed,
                 indexing = false,
             }
         end

@@ -106,7 +106,10 @@ end
 -- Finds an attached item by custom_id, used to route an incoming
 -- INTERACTION_CREATE payload to the item that should handle it.
 local function find_recursive(items, custom_id)
-    for _, item in ipairs(items or {}) do
+    if custom_id == nil or type(items) ~= "table" then
+        return nil
+    end
+    for _, item in ipairs(items) do
         if type(item) == "table" then
             if item.custom_id == custom_id then
                 return item
@@ -125,7 +128,10 @@ local function find_recursive(items, custom_id)
 end
 
 local function has_v2_recursive(items)
-    for _, item in ipairs(items or {}) do
+    if type(items) ~= "table" then
+        return false
+    end
+    for _, item in ipairs(items) do
         if type(item) == "table" then
             if item.v2 == true or item.is_v2_component == true then
                 return true

@@ -817,7 +817,13 @@ function Route:get_entitlements(application_id, params)
 end
 
 function Route:get_entitlement(application_id, entitlement_id)
-    return self.http:get("/applications/" .. application_id .. "/entitlements/" .. entitlement_id)
+    if application_id == nil or tostring(application_id) == "" then
+        error("application_id is required for get_entitlement", 0)
+    end
+    if entitlement_id == nil or tostring(entitlement_id) == "" then
+        error("entitlement_id is required for get_entitlement", 0)
+    end
+    return self.http:get("/applications/" .. tostring(application_id) .. "/entitlements/" .. tostring(entitlement_id))
 end
 
 function Route:consume_entitlement(application_id, entitlement_id)
