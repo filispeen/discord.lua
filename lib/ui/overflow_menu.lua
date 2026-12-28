@@ -15,6 +15,7 @@
 --     Serializes to Discord OverflowMenu component payload (type 25).
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 local Item = require("./item")
 
 local MAX_GROUPS = 8
@@ -85,7 +86,8 @@ function OverflowMenu:add_group(group_or_components, label)
     end
 
     if group_label ~= nil then
-        if type(group_label) ~= "string" or #group_label < 1 or #group_label > 80 then
+        local label_len = type(group_label) == "string" and validation.utf8_len(group_label) or 0
+        if type(group_label) ~= "string" or label_len < 1 or label_len > 80 then
             error("OverflowMenu group label must be a string between 1 and 80 characters", 0)
         end
     end

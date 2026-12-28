@@ -2,6 +2,7 @@
 -- Application command model and Discord API v10 serializer.
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 
 local ApplicationCommand = class("ApplicationCommand")
 
@@ -45,16 +46,7 @@ local function option_to_dict(option)
     return result
 end
 
-local function format_permissions(value)
-    if type(value) == "table" and value.value ~= nil then
-        value = value.value
-    end
-    if type(value) == "number" then
-        if value == 0 then return "0" end
-        return string.format("%.0f", value)
-    end
-    return tostring(value)
-end
+local format_permissions = validation.format_permissions
 
 ApplicationCommand.TYPE_CHAT_INPUT = 1
 ApplicationCommand.TYPE_USER = 2

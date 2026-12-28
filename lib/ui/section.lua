@@ -17,6 +17,15 @@ local MAX_TEXT_DISPLAYS = 3
 
 local Section = class("Section", Item)
 
+local ALLOWED_ACCESSORY_TYPES = {
+    thumbnail = true,
+    button = true,
+    overflow_menu = true,
+    [11] = true,
+    [2] = true,
+    [25] = true,
+}
+
 function Section.new(opts)
     opts = opts or {}
     local self = setmetatable(Item.new("section"), Section)
@@ -31,9 +40,13 @@ function Section.new(opts)
     if opts.accessory == nil then
         error("Section requires an accessory (Thumbnail, Button, or OverflowMenu)")
     end
+    if type(opts.accessory) ~= "table" or (opts.accessory.type ~= nil and not ALLOWED_ACCESSORY_TYPES[opts.accessory.type]) then
+        error("Section accessory must be a Thumbnail, Button, or OverflowMenu")
+    end
 
     self.components = components
     self.accessory = opts.accessory
+    self.id = opts.id
     self.v2 = true
 
     return self
@@ -42,14 +55,18 @@ end
 function Section:to_component()
     local rendered = {}
     for i, component in ipairs(self.components) do
-        rendered[i] = component:to_component()
+        rendered[i] = type(component.to_component) == "function" and component:to_component() or component
     end
 
-    return {
+    local payload = {
         type = 9,
         components = rendered,
-        accessory = self.accessory:to_component(),
+        accessory = type(self.accessory.to_component) == "function" and self.accessory:to_component() or self.accessory,
     }
+    if self.id ~= nil then
+        payload.id = self.id
+    end
+    return payload
 end
 
 return Section

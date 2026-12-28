@@ -205,4 +205,58 @@ describe("ComponentContext", function()
         local empty_ctx = ComponentContext.new({ id = "12", token = "tok12" }, nil)
         assert.same({}, empty_ctx.entitlements)
     end)
+
+    it("resolves FileUpload modal attachments and sets IS_COMPONENTS_V2 for V2 views", function()
+        local ctx = ComponentContext.new({
+            id = "13",
+            token = "tok13",
+            type = 5,
+            data = {
+                custom_id = "upload_modal",
+                resolved = {
+                    attachments = {
+                        ["att_1"] = { id = "att_1", filename = "report.pdf", size = 2048 },
+                    },
+                },
+                components = {
+                    {
+                        type = 18,
+                        component = {
+                            type = 19,
+                            custom_id = "files",
+                            values = { "att_1", "att_missing" },
+                        },
+                    },
+                },
+            },
+        }, nil)
+
+        assert.same({ "att_1", "att_missing" }, ctx.values_by_id.files)
+        assert.equals("report.pdf", ctx.attachments_by_id.files[1].filename)
+        assert.equals("att_missing", ctx.attachments_by_id.files[2].id)
+        assert.equals(2, #ctx:get_attachments("files"))
+        assert.same({}, ctx:get_attachments("other"))
+
+        local Collapsible = require("./ui/collapsible")
+        local TextDisplay = require("./ui/text_display")
+        local captured
+        local client = {
+            rest = {
+                create_interaction_response = function(_self, _id, _tok, payload)
+                    captured = payload
+                end,
+            },
+        }
+        local v2_view = View.new()
+        v2_view:add(Collapsible.new({
+            items = { { label = "Info", components = { TextDisplay.new({ content = "Body" }) } } },
+        }))
+        local reply_ctx = ComponentContext.new({
+            id = "14",
+            token = "tok14",
+            data = { custom_id = "btn_v2", component_type = 2 },
+        }, client)
+        reply_ctx:respond(nil, { view = v2_view })
+        assert.equals(32768, captured.data.flags)
+    end)
 end)

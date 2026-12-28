@@ -30,6 +30,7 @@ Component callbacks receive a context that copies the raw interaction and expose
 | `component_type` | `interaction.data.component_type`. |
 | `values` | `interaction.data.values`, when supplied. |
 | `values_by_id` | Map of submitted modal/component values by `custom_id` (ignores `json.null` while preserving numeric `0`). |
+| `attachments_by_id` | Map of resolved attachment objects by `custom_id` for `FileUpload` (type 19) modal submissions (also accessible via `ctx:get_attachments(custom_id)`). |
 | `entitlements` | Array of typed `Entitlement` models parsed from `interaction.entitlements`. |
 | `interaction_id` / `interaction_token` | Values used to create the interaction response. |
 

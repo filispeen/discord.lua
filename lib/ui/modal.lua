@@ -17,6 +17,7 @@
 --     Optional callback invoked with the interaction when the modal is submitted.
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 
 local MAX_ITEMS = 5
 
@@ -29,12 +30,16 @@ function Modal.new(opts)
         error("title is required")
     end
 
-    if #tostring(opts.title) > 45 then
+    local title_len = validation.utf8_len(opts.title)
+    if title_len < 1 or title_len > 45 then
         error("title must be 45 characters or fewer")
     end
 
-    if opts.custom_id ~= nil and #tostring(opts.custom_id) > 100 then
-        error("custom_id must be 100 characters or fewer")
+    if opts.custom_id ~= nil then
+        local id_len = validation.utf8_len(opts.custom_id)
+        if id_len < 1 or id_len > 100 then
+            error("custom_id must be between 1 and 100 characters")
+        end
     end
 
     local self = setmetatable({}, Modal)

@@ -31,6 +31,7 @@
 local class = require("../core/class")
 local bitwise = require("../core/bitwise")
 local json = require("../core/json_compat")
+local validation = require("../core/validation")
 local permission = require("../models/permission")
 
 local ComponentContext = class("ComponentContext")
@@ -55,39 +56,32 @@ local function resolve_application_id(self)
         or (self.bot and self.bot.application_id)
 end
 
-local function collect_component_values(components, into)
+local function collect_component_values(components, into, resolved, attachments_by_id)
+    local resolved_attachments = resolved and resolved.attachments or nil
     for _, comp in ipairs(components or {}) do
         if comp.custom_id then
             if comp.value ~= nil and comp.value ~= json.null then
                 into[comp.custom_id] = comp.value
             elseif comp.values ~= nil then
                 into[comp.custom_id] = comp.values
+                if comp.type == 19 and attachments_by_id and type(comp.values) == "table" then
+                    local list = {}
+                    for i, att_id in ipairs(comp.values) do
+                        list[i] = (resolved_attachments and resolved_attachments[att_id]) or { id = att_id }
+                    end
+                    attachments_by_id[comp.custom_id] = list
+                end
             elseif comp.checked ~= nil then
                 into[comp.custom_id] = comp.checked
             end
         end
         if comp.component then
-            collect_component_values({ comp.component }, into)
+            collect_component_values({ comp.component }, into, resolved, attachments_by_id)
         end
         if comp.components then
-            collect_component_values(comp.components, into)
+            collect_component_values(comp.components, into, resolved, attachments_by_id)
         end
     end
-end
-
-local function resolve_entitlements(interaction, bot, client)
-    local raw = interaction and interaction.entitlements
-    local entitlements = {}
-    if type(raw) ~= "table" or #raw == 0 then
-        return entitlements
-    end
-    local Entitlement = require("../models/monetization").Entitlement
-    local rest = (bot and bot.rest) or (client and client.rest)
-    local http_client = (client and client.http) or (bot and bot.http) or (rest and rest.http) or nil
-    for i, item in ipairs(raw) do
-        entitlements[i] = Entitlement.new(item, http_client)
-    end
-    return entitlements
 end
 
 function ComponentContext.new(interaction, bot_or_client)
@@ -108,7 +102,7 @@ function ComponentContext.new(interaction, bot_or_client)
     if self.guild == nil and interaction.guild_id then
         self.guild = { id = interaction.guild_id }
     end
-    self.entitlements = resolve_entitlements(interaction, bot, client)
+    self.entitlements = validation.resolve_entitlements(interaction, bot, client)
     self.interaction_id = interaction.id
     self.interaction_token = interaction.token
     self._response_state = "initial"
@@ -119,16 +113,27 @@ function ComponentContext.new(interaction, bot_or_client)
     -- code can read ctx.custom_id directly, matching the doc comment
     -- above and every example's usage.
     self.values_by_id = {}
+    self.attachments_by_id = {}
+    self.resolved = interaction.data and interaction.data.resolved or nil
     if interaction.data then
         self.custom_id = interaction.data.custom_id
         self.component_type = interaction.data.component_type
         self.values = interaction.data.values
         if interaction.data.components then
-            collect_component_values(interaction.data.components, self.values_by_id)
+            collect_component_values(
+                interaction.data.components,
+                self.values_by_id,
+                self.resolved,
+                self.attachments_by_id
+            )
         end
     end
 
     return self
+end
+
+function ComponentContext:get_attachments(custom_id)
+    return self.attachments_by_id[custom_id] or {}
 end
 
 function ComponentContext:has_permissions(perm)
@@ -178,6 +183,9 @@ local function build_message_data(content, opts)
     local components = normalize_components(opts.components, opts.view)
     if components then
         data.components = components
+        if opts.view and type(opts.view.has_v2) == "function" and opts.view:has_v2() then
+            data.flags = bitwise.bor(data.flags or 0, 32768)
+        end
     end
     if opts.allowed_mentions then
         data.allowed_mentions = normalize_allowed_mentions(opts.allowed_mentions)

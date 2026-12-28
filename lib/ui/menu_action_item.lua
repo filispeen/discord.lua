@@ -18,6 +18,7 @@
 
 local class = require("../core/class")
 local enums = require("../core/enums")
+local validation = require("../core/validation")
 local Item = require("./item")
 
 local STYLE_ALIASES = {
@@ -57,6 +58,9 @@ local function normalize_emoji(emoji)
         end
         return { name = emoji }
     end
+    if type(emoji) == "table" and type(emoji.to_dict) == "function" then
+        return emoji:to_dict()
+    end
     return emoji
 end
 
@@ -66,11 +70,13 @@ function MenuActionItem.new(opts)
     opts = opts or {}
     local self = setmetatable(Item.new("menu_action_item"), MenuActionItem)
 
-    if type(opts.label) ~= "string" or #opts.label < 1 or #opts.label > 80 then
+    local label_len = type(opts.label) == "string" and validation.utf8_len(opts.label) or 0
+    if type(opts.label) ~= "string" or label_len < 1 or label_len > 80 then
         error("MenuActionItem label must be a string between 1 and 80 characters", 0)
     end
     if opts.description ~= nil then
-        if type(opts.description) ~= "string" or #opts.description < 1 or #opts.description > 100 then
+        local desc_len = type(opts.description) == "string" and validation.utf8_len(opts.description) or 0
+        if type(opts.description) ~= "string" or desc_len < 1 or desc_len > 100 then
             error("MenuActionItem description must be a string between 1 and 100 characters", 0)
         end
     end
@@ -87,7 +93,8 @@ function MenuActionItem.new(opts)
         if opts.custom_id ~= nil then
             error("MenuActionItem with LINK style cannot have custom_id", 0)
         end
-        if type(opts.url) ~= "string" or #opts.url < 1 or #opts.url > 512 then
+        local url_len = type(opts.url) == "string" and validation.utf8_len(opts.url) or 0
+        if type(opts.url) ~= "string" or url_len < 1 or url_len > 512 then
             error("MenuActionItem with LINK style requires url (1 to 512 characters)", 0)
         end
         self.url = opts.url
@@ -97,10 +104,15 @@ function MenuActionItem.new(opts)
             error("MenuActionItem with DEFAULT or DANGER style cannot have url", 0)
         end
         if opts.custom_id ~= nil then
-            if type(opts.custom_id) ~= "string" or #opts.custom_id < 1 or #opts.custom_id > 100 then
+            if type(opts.custom_id) ~= "string" and type(opts.custom_id) ~= "number" then
                 error("MenuActionItem custom_id must be a string between 1 and 100 characters", 0)
             end
-            self.custom_id = opts.custom_id
+            local cid = tostring(opts.custom_id)
+            local cid_len = validation.utf8_len(cid)
+            if cid_len < 1 or cid_len > 100 then
+                error("MenuActionItem custom_id must be a string between 1 and 100 characters", 0)
+            end
+            self.custom_id = cid
         else
             self.custom_id = "menu_action_item_" .. tostring(math.random(1, 1e9))
         end

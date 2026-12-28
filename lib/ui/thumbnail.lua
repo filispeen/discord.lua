@@ -14,6 +14,7 @@
 --     Serializes to the Discord Thumbnail component payload (type 11).
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 local Item = require("./item")
 
 local Thumbnail = class("Thumbnail", Item)
@@ -25,7 +26,7 @@ function Thumbnail.new(opts)
     if opts.url == nil then
         error("url is required for Thumbnail")
     end
-    if opts.description ~= nil and #tostring(opts.description) > 1024 then
+    if opts.description ~= nil and validation.utf8_len(opts.description) > 1024 then
         error("description must be 1024 characters or fewer")
     end
     if opts.size ~= nil then

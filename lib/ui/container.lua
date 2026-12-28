@@ -20,27 +20,38 @@ local Item = require("./item")
 
 local Container = class("Container", Item)
 
+local function validate_container_child(item)
+    if type(item) == "table" and (item.type == "container" or item.type == 17) then
+        error("Container cannot contain a nested Container", 0)
+    end
+    return item
+end
+
 function Container.new(opts)
     opts = opts or {}
     local self = setmetatable(Item.new("container"), Container)
 
-    self.components = opts.components or {}
+    self.components = {}
+    for i, comp in ipairs(opts.components or {}) do
+        self.components[i] = validate_container_child(comp)
+    end
     self.accent_color = opts.accent_color
     self.spoiler = opts.spoiler or false
+    self.id = opts.id
     self.v2 = true
 
     return self
 end
 
 function Container:add_item(item)
-    table.insert(self.components, item)
+    table.insert(self.components, validate_container_child(item))
     return self
 end
 
 function Container:to_component()
     local rendered = {}
     for i, component in ipairs(self.components) do
-        rendered[i] = component:to_component()
+        rendered[i] = type(component.to_component) == "function" and component:to_component() or component
     end
 
     local component = {
@@ -49,6 +60,9 @@ function Container:to_component()
         spoiler = self.spoiler,
     }
 
+    if self.id ~= nil then
+        component.id = self.id
+    end
     if self.accent_color ~= nil then
         component.accent_color = self.accent_color
     end

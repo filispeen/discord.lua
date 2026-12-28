@@ -105,9 +105,52 @@ describe("Collapsible", function()
             Collapsible.new({ items = { { label = "Bad2", components = { inner_container } } } })
         end)
 
-        local outer = Container.new({ components = { inner_collapsible } })
+        local outer = Container.new({ id = 77, components = { inner_collapsible } })
         local payload = outer:to_component()
         assert.equals(17, payload.type)
+        assert.equals(77, payload.id)
         assert.equals(24, payload.components[1].type)
+
+        assert.has_error(function()
+            Container.new({ components = { inner_container } })
+        end)
+
+        local sec = Section.new({
+            id = 55,
+            components = { TextDisplay.new({ content = "Sec" }) },
+            accessory = Thumbnail.new({ url = "https://example.com/a.png" }),
+        })
+        assert.equals(55, sec:to_component().id)
+        assert.has_error(function()
+            Section.new({
+                components = { TextDisplay.new({ content = "Sec" }) },
+                accessory = TextDisplay.new({ content = "Bad" }),
+            })
+        end)
+    end)
+
+    it("counts UTF-8 characters rather than bytes for label/description limits and validates raw children", function()
+        -- 60 Cyrillic chars = 120 bytes (> 100 bytes), must still pass 100-char limit
+        local cyrillic_60 = string.rep("а", 60)
+        local c = Collapsible.new({
+            items = {
+                {
+                    label = cyrillic_60,
+                    description = cyrillic_60,
+                    components = { { type = 10, content = "raw text display" } },
+                },
+            },
+        })
+        assert.equals(cyrillic_60, c:to_component().items[1].label)
+
+        assert.has_error(function()
+            Collapsible.new({ items = { { label = "Bad raw", components = { { type = 17 } } } } })
+        end)
+        assert.has_error(function()
+            Collapsible.new({ items = { { label = "Bad raw 2", components = { { type = 24 } } } } })
+        end)
+        assert.has_error(function()
+            Collapsible.new({ items = { { label = "Bad raw 3", components = { { type = 99 } } } } })
+        end)
     end)
 end)

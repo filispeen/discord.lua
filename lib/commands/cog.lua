@@ -2,6 +2,7 @@
 -- Cog class for ext.commands (supports both legacy Cog.new and declarative Cog.define / discord.cog)
 
 local permission = require("../models/permission")
+local validation = require("../core/validation")
 local SlashCommandGroup = require("../interactions/slash_command_group")
 local tasks = require("../ext/tasks")
 
@@ -38,13 +39,10 @@ end
 
 local function resolve_default_permissions(def)
     if def.default_member_permissions ~= nil then
-        if type(def.default_member_permissions) == "number" then
-            return string.format("%.0f", def.default_member_permissions)
-        end
-        return def.default_member_permissions
+        return validation.format_permissions(def.default_member_permissions)
     end
     if def.permissions ~= nil then
-        return string.format("%.0f", permission.resolve_permission(def.permissions))
+        return validation.format_permissions(permission.resolve_permission(def.permissions))
     end
     return nil
 end

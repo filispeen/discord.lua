@@ -48,4 +48,4 @@ The callback dispatcher first searches active views for an item with the interac
 
 Button, select, input, modal, and Components v2 items (including `ColorPicker`, `FileUpload` with `file_types`, `Thumbnail` with `size`, `Collapsible`, `OverflowMenu`, and `MenuActionItem`) are exported on `discord.ui` and available under `discord.lua/lib/ui/`. Each item has `to_component()`; `View:to_components()` returns the payload shape accepted by interaction response options. When `view:has_v2()` returns `true`, pass `flags = 32768` (`IS_COMPONENTS_V2`) when sending the message.
 
-Use Discord's [message components documentation](https://discord.com/developers/docs/components/overview) for protocol limits and component types not enforced by this library.
+Use Discord's [message components documentation](https://docs.discord.com/developers/components/overview) for protocol limits and component types not enforced by this library.

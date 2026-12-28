@@ -119,20 +119,8 @@ M.SlashCommandContext = {
     interaction = nil,
 }
 
-local function resolve_entitlements(interaction, bot, client)
-    local raw = interaction and interaction.entitlements
-    local entitlements = {}
-    if type(raw) ~= "table" or #raw == 0 then
-        return entitlements
-    end
-    local Entitlement = require("../models/monetization").Entitlement
-    local rest = (bot and bot.rest) or (client and client.rest)
-    local http_client = (client and client.http) or (bot and bot.http) or (rest and rest.http) or nil
-    for i, item in ipairs(raw) do
-        entitlements[i] = Entitlement.new(item, http_client)
-    end
-    return entitlements
-end
+local validation = require("../core/validation")
+local resolve_entitlements = validation.resolve_entitlements
 
 -- Create a new context
 function M.new(interaction, bot_or_client, context_class)

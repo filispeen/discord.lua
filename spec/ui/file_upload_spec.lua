@@ -83,4 +83,26 @@ describe("FileUpload", function()
         numeric_id:refresh_state({ values = json.null })
         assert.is_nil(numeric_id.values)
     end)
+
+    it("rejects min_values = 0 unless required is false, and normalizes file_types", function()
+        assert.has_error(function()
+            FileUpload.new({ min_values = 0 })
+        end)
+        assert.has_error(function()
+            FileUpload.new({ min_values = 0, required = true })
+        end)
+
+        local optional_upload = FileUpload.new({
+            custom_id = "opt_files",
+            min_values = 0,
+            required = false,
+            file_types = { "IMAGE", ".PDF", ".pdf", ".Png" },
+        })
+        assert.equals(0, optional_upload.min_values)
+        assert.same({ "image", ".pdf", ".png" }, optional_upload:to_component().file_types)
+
+        assert.has_error(function()
+            FileUpload.new({ file_types = { ".tar.gz" } })
+        end)
+    end)
 end)

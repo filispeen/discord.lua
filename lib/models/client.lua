@@ -272,18 +272,8 @@ end
 
 function Client:fetch_entitlement(entitlement_id)
     if not self.http then error("Client has no http client attached, cannot fetch entitlement", 0) end
-    if type(entitlement_id) == "number" then
-        if entitlement_id ~= entitlement_id or entitlement_id == math.huge or entitlement_id == -math.huge
-            or math.floor(entitlement_id) ~= entitlement_id then
-            error("entitlement_id must be a valid finite integer or non-empty string", 0)
-        end
-    elseif type(entitlement_id) ~= "string" then
-        error("entitlement_id must be a non-empty string or integer", 0)
-    end
-    local eid = tostring(entitlement_id)
-    if eid == "" or eid:find("[/?#%s%c%%\\]") then
-        error("entitlement_id must be a valid non-empty ID", 0)
-    end
+    local validation = require("../core/validation")
+    local eid = validation.validate_path_id(entitlement_id, "entitlement_id")
     local Route = require("../http/route")
     local Entitlement = require("./monetization").Entitlement
     local data = Route.new(self.http):get_entitlement(self:get_application_id(), eid)

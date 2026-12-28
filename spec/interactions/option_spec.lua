@@ -170,6 +170,15 @@ describe("discord.option", function()
             option.attachment("doc", "Document", { file_types = { ".." } })
         end)
 
+        -- Deduplicates and lowercases valid entries, rejects multi-dot extensions
+        local deduped = option.attachment("doc", "Document", {
+            file_types = { "IMAGE", ".PDF", ".pdf", "image" },
+        })
+        assert.same({ "image", ".pdf" }, deduped.file_types)
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = { ".tar.gz" } })
+        end)
+
         -- Reject on non-attachment option
         assert.has_error(function()
             option.string("name", "Name", { file_types = { "image" } })

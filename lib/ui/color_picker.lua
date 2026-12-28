@@ -16,6 +16,7 @@
 
 local class = require("../core/class")
 local json = require("../core/json_compat")
+local validation = require("../core/validation")
 local Item = require("./item")
 
 local ColorPicker = class("ColorPicker", Item)
@@ -27,7 +28,8 @@ function ColorPicker.new(opts)
     local custom_id
     if opts.custom_id ~= nil then
         custom_id = tostring(opts.custom_id)
-        if #custom_id < 1 or #custom_id > 100 then
+        local id_len = validation.utf8_len(custom_id)
+        if id_len < 1 or id_len > 100 then
             error("ColorPicker custom_id must be between 1 and 100 characters", 0)
         end
     else

@@ -15,6 +15,7 @@
 --     Serializes to Discord Collapsible component payload (type 24).
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 local Item = require("./item")
 
 local MAX_ITEMS = 10
@@ -91,11 +92,13 @@ function Collapsible:add_item(item)
     if type(item) ~= "table" then
         error("Collapsible item must be a table", 0)
     end
-    if type(item.label) ~= "string" or #item.label < 1 or #item.label > 100 then
+    local label_len = type(item.label) == "string" and validation.utf8_len(item.label) or 0
+    if type(item.label) ~= "string" or label_len < 1 or label_len > 100 then
         error("Collapsible item label must be a string between 1 and 100 characters", 0)
     end
     if item.description ~= nil then
-        if type(item.description) ~= "string" or #item.description < 1 or #item.description > 100 then
+        local desc_len = type(item.description) == "string" and validation.utf8_len(item.description) or 0
+        if type(item.description) ~= "string" or desc_len < 1 or desc_len > 100 then
             error("Collapsible item description must be a string between 1 and 100 characters", 0)
         end
     end

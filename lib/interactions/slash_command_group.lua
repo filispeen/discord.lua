@@ -1,6 +1,7 @@
 -- lib/interactions/slash_command_group.lua
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 local ApplicationCommand = require("./application_command")
 
 local SUB_COMMAND = 1
@@ -91,16 +92,7 @@ function SlashCommandGroup:collect_checks(path)
     return checks
 end
 
-local function format_permissions(value)
-    if type(value) == "table" and value.value ~= nil then
-        value = value.value
-    end
-    if type(value) == "number" then
-        if value == 0 then return "0" end
-        return string.format("%.0f", value)
-    end
-    return tostring(value)
-end
+local format_permissions = validation.format_permissions
 
 local function sorted_keys(tbl)
     local keys = {}

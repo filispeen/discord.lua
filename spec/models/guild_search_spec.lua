@@ -229,6 +229,15 @@ describe("Guild:search_messages", function()
         assert.same({}, null_res.messages)
         assert.same({}, null_res.members)
 
+        local null_retry_guild = Guild.new({ id = "g1", name = "Guild" }, {
+            get = function()
+                return { retry_after = json.null, total_results = 0 }
+            end,
+        })
+        local null_retry_res = null_retry_guild:search_messages({ content = "hi" })
+        assert.is_false(null_retry_res.indexing)
+        assert.equals(0, null_retry_res.total_results)
+
         local bad_guild = Guild.new({ id = "g1", name = "Guild" }, {
             get = function() return nil end,
         })

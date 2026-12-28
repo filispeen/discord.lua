@@ -708,12 +708,14 @@ function Guild:search_messages(opts)
         if type(data) ~= "table" then
             error("Unexpected non-table response from guild message search", 0)
         end
-        local is_indexing = data.code == 110000 or (data.retry_after ~= nil and data.messages == nil)
+        local has_retry_after = data.retry_after ~= nil and data.retry_after ~= json.null
+        local is_indexing = data.code == 110000
+            or (has_retry_after and (data.messages == nil or data.messages == json.null))
 
         if is_indexing then
             if wait_for_index and attempts < max_index_retries then
                 attempts = attempts + 1
-                local retry_after = data.retry_after
+                local retry_after = has_retry_after and data.retry_after or nil
                 local delay = (type(retry_after) == "number" and retry_after > 0
                     and retry_after == retry_after and retry_after < math.huge)
                     and retry_after or 1
@@ -726,7 +728,7 @@ function Guild:search_messages(opts)
                 return {
                     indexing = true,
                     documents_indexed = data.documents_indexed ~= json.null and data.documents_indexed or nil,
-                    retry_after = data.retry_after,
+                    retry_after = has_retry_after and data.retry_after or nil,
                     total_results = 0,
                     doing_deep_historical_index = false,
                     messages = {},

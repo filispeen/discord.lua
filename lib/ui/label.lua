@@ -14,6 +14,7 @@
 --     Serializes to the Discord Label component payload (type 18).
 
 local class = require("../core/class")
+local validation = require("../core/validation")
 local Item = require("./item")
 
 local Label = class("Label", Item)
@@ -25,10 +26,11 @@ function Label.new(opts)
     if opts.text == nil then
         error("text is required for Label")
     end
-    if #tostring(opts.text) > 45 then
-        error("Label text must be 45 characters or fewer")
+    local text_len = validation.utf8_len(opts.text)
+    if text_len < 1 or text_len > 45 then
+        error("Label text must be between 1 and 45 characters")
     end
-    if opts.description ~= nil and #tostring(opts.description) > 100 then
+    if opts.description ~= nil and validation.utf8_len(opts.description) > 100 then
         error("Label description must be 100 characters or fewer")
     end
     if opts.component == nil then
@@ -38,6 +40,7 @@ function Label.new(opts)
     self.text = opts.text
     self.description = opts.description
     self.component = opts.component
+    self.id = opts.id
     self.v2 = true
 
     return self
@@ -50,6 +53,9 @@ function Label:to_component()
         component = self.component:to_component(),
     }
 
+    if self.id ~= nil then
+        component.id = self.id
+    end
     if self.description ~= nil then
         component.description = self.description
     end

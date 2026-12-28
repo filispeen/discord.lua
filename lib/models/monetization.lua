@@ -89,6 +89,9 @@ function Entitlement.new(data, http)
         ends_at = data.ends_at,
         guild_id = data.guild_id,
         consumed = data.consumed or false,
+        promotion_id = data.promotion_id,
+        subscription_id = data.subscription_id,
+        gift_code_flags = data.gift_code_flags,
         http = http,
     }
     setmetatable(self, { __index = Entitlement })
@@ -97,6 +100,9 @@ end
 
 function Entitlement:consume()
     if not self.http then error("Entitlement has no http client attached, cannot consume", 0) end
+    if not self.application_id or not self.id then
+        error("Entitlement requires application_id and id to consume", 0)
+    end
     local Route = require("../http/route")
     Route.new(self.http):consume_entitlement(self.application_id, self.id)
     self.consumed = true
@@ -104,6 +110,9 @@ end
 
 function Entitlement:delete()
     if not self.http then error("Entitlement has no http client attached, cannot delete", 0) end
+    if not self.application_id or not self.id then
+        error("Entitlement requires application_id and id to delete", 0)
+    end
     local Route = require("../http/route")
     return Route.new(self.http):delete_test_entitlement(self.application_id, self.id)
 end
