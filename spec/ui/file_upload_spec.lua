@@ -38,4 +38,30 @@ describe("FileUpload", function()
         assert.is_true(component.required)
         assert.equals(42, component.id)
     end)
+
+    it("supports, validates, and serializes file_types", function()
+        local upload = FileUpload.new({
+            custom_id = "proof",
+            file_types = { "image", "video", "audio", ".pdf", ".png" },
+        })
+        local component = upload:to_component()
+        assert.same({ "image", "video", "audio", ".pdf", ".png" }, component.file_types)
+
+        local too_many = {}
+        for i = 1, 11 do
+            too_many[i] = ".e" .. tostring(i)
+        end
+        assert.has_error(function()
+            FileUpload.new({ file_types = too_many })
+        end)
+        assert.has_error(function()
+            FileUpload.new({ file_types = { "pdf" } })
+        end)
+        assert.has_error(function()
+            FileUpload.new({ file_types = { "." } })
+        end)
+        assert.has_error(function()
+            FileUpload.new({ file_types = "image" })
+        end)
+    end)
 end)

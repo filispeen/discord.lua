@@ -1,6 +1,6 @@
 -- lib/ui/label.lua
 -- Label component (Components V2), contract mirrors pycord discord.ui.Label.
--- Wraps a single input component (InputText, Select, or FileUpload) with a
+-- Wraps a single input component (InputText, Select, FileUpload, or ColorPicker) with a
 -- label and optional description, used inside modals built with the new
 -- Components V2 modal API instead of legacy action rows.
 --
@@ -32,7 +32,7 @@ function Label.new(opts)
         error("Label description must be 100 characters or fewer")
     end
     if opts.component == nil then
-        error("Label requires a wrapped component (InputText, Select, or FileUpload)")
+        error("Label requires a wrapped component (InputText, Select, FileUpload, or ColorPicker)")
     end
 
     self.text = opts.text

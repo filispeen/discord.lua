@@ -77,6 +77,7 @@ local M = {
         Checkbox = require("./lib/ui/checkbox"),
         CheckboxGroup = require("./lib/ui/checkbox_group"),
         RadioGroup = require("./lib/ui/radio_group"),
+        ColorPicker = require("./lib/ui/color_picker"),
         File = require("./lib/ui/file"),
         FileUpload = require("./lib/ui/file_upload"),
         Container = require("./lib/ui/container"),

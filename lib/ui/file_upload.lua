@@ -3,6 +3,54 @@ local Item = require("./item")
 
 local FileUpload = class("FileUpload", Item)
 
+local ALLOWED_FILE_TYPE_CATEGORIES = {
+    image = true,
+    video = true,
+    audio = true,
+}
+
+local function normalize_file_types(file_types)
+    if file_types == nil then
+        return nil
+    end
+    if type(file_types) ~= "table" then
+        error("FileUpload file_types must be an array of strings", 0)
+    end
+    local count, max_index = 0, 0
+    for key in pairs(file_types) do
+        if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
+            error("FileUpload file_types must be an array of strings", 0)
+        end
+        count = count + 1
+        if key > max_index then
+            max_index = key
+        end
+    end
+    if count ~= max_index then
+        error("FileUpload file_types must not have gaps", 0)
+    end
+    if count > 10 then
+        error("FileUpload file_types supports at most 10 entries", 0)
+    end
+    local out = {}
+    for i, entry in ipairs(file_types) do
+        if type(entry) ~= "string" or entry == "" then
+            error("Invalid FileUpload file_types entry at index " .. tostring(i), 0)
+        end
+        local is_valid = ALLOWED_FILE_TYPE_CATEGORIES[entry] == true
+            or (entry:sub(1, 1) == "." and #entry >= 2)
+        if not is_valid then
+            error(
+                "Invalid FileUpload file_types entry at index " .. tostring(i)
+                    .. ": expected 'image', 'video', 'audio', or a dot-prefixed extension like '.pdf'",
+                0
+            )
+        end
+        out[i] = entry
+    end
+    return out
+end
+
 function FileUpload.new(opts)
     opts = opts or {}
     local self = setmetatable(Item.new("file_upload"), FileUpload)
@@ -24,6 +72,7 @@ function FileUpload.new(opts)
     self.min_values = opts.min_values
     self.max_values = opts.max_values
     self.required = opts.required
+    self.file_types = normalize_file_types(opts.file_types)
     self.id = opts.id
     self.values = nil
     self.v2 = true
@@ -49,6 +98,9 @@ function FileUpload:to_component()
     end
     if self.required ~= nil then
         component.required = self.required
+    end
+    if self.file_types ~= nil then
+        component.file_types = self.file_types
     end
     if self.id ~= nil then
         component.id = self.id
