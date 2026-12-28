@@ -700,6 +700,7 @@ function Guild:search_messages(opts)
     local Route = require("../http/route")
     local Message = require("./message")
     local Thread = require("./thread")
+    local json = require("../core/json_compat")
     local route = Route.new(self.http)
 
     local attempts = 0
