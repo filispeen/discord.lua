@@ -127,4 +127,104 @@ describe("discord.option", function()
             option.string("q", "Query", { choices = { "a" }, autocomplete = true })
         end)
     end)
+
+    it("supports and validates file_types on attachment options", function()
+        local opt = option.attachment("doc", "Document", {
+            required = true,
+            file_types = { "image", "video", "audio", ".pdf", ".png" },
+        })
+        assert.same({ "image", "video", "audio", ".pdf", ".png" }, opt.file_types)
+
+        -- Reject > 10 entries
+        local too_many = {}
+        for i = 1, 11 do
+            too_many[i] = ".t" .. tostring(i)
+        end
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = too_many })
+        end)
+
+        -- Reject invalid formats
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = { "pdf" } })
+        end)
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = { "." } })
+        end)
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = { "" } })
+        end)
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = "image" })
+        end)
+        assert.has_error(function()
+            option.attachment("doc", "Document", { file_types = { a = "image" } })
+        end)
+
+        -- Reject on non-attachment option
+        assert.has_error(function()
+            option.string("name", "Name", { file_types = { "image" } })
+        end)
+    end)
+
+    it("preserves file_types in ApplicationCommand:to_dict() and CommandTree diff", function()
+        local ApplicationCommand = require("./interactions/application_command")
+        local CommandTree = require("./interactions/command_tree")
+
+        local cmd = ApplicationCommand.new("upload", "Upload a file", {
+            option.attachment("file", "File to upload", {
+                required = true,
+                file_types = { "image", ".pdf" },
+            }),
+        })
+        local dict = cmd:to_dict()
+        assert.same({ "image", ".pdf" }, dict.options[1].file_types)
+
+        -- CommandTree diff should detect file_types change and issue PATCH
+        local calls = {}
+        local remote = {
+            {
+                id = "cmd1",
+                type = 1,
+                name = "upload",
+                description = "Upload a file",
+                options = {
+                    {
+                        type = enums.OPTION_TYPE.ATTACHMENT,
+                        name = "file",
+                        description = "File to upload",
+                        required = true,
+                        file_types = { "image" },
+                    },
+                },
+            },
+        }
+        local http = {
+            get = function() return remote end,
+            patch = function(_self, endpoint, payload)
+                calls[#calls + 1] = { method = "PATCH", endpoint = endpoint, payload = payload }
+                return payload
+            end,
+            post = function(_self, endpoint, payload)
+                calls[#calls + 1] = { method = "POST", endpoint = endpoint, payload = payload }
+                return payload
+            end,
+            delete = function(_self, endpoint)
+                calls[#calls + 1] = { method = "DELETE", endpoint = endpoint }
+            end,
+        }
+        local tree = CommandTree.new(http)
+        tree:add(cmd)
+        tree:sync("app1")
+
+        assert.equals(1, #calls)
+        assert.equals("PATCH", calls[1].method)
+        assert.same({ "image", ".pdf" }, calls[1].payload.options[1].file_types)
+
+        -- When remote already matches file_types, no PATCH should happen
+        calls = {}
+        remote[1].options[1].file_types = { "image", ".pdf" }
+        tree:sync("app1")
+        assert.equals(0, #calls)
+    end)
 end)

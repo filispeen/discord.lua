@@ -270,6 +270,14 @@ function Client:fetch_entitlements(opts)
     return result
 end
 
+function Client:fetch_entitlement(entitlement_id)
+    if not self.http then error("Client has no http client attached, cannot fetch entitlement", 0) end
+    local Route = require("../http/route")
+    local Entitlement = require("./monetization").Entitlement
+    local data = Route.new(self.http):get_entitlement(self:get_application_id(), entitlement_id)
+    return Entitlement.new(data, self.http)
+end
+
 function Client:iter_entitlements(opts)
     opts = opts or {}
     if not self.http then

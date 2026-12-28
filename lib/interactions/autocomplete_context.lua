@@ -58,6 +58,21 @@ local function flatten_options(options, into)
     return into
 end
 
+local function resolve_entitlements(interaction, bot, client)
+    local raw = interaction and interaction.entitlements
+    local entitlements = {}
+    if type(raw) ~= "table" or #raw == 0 then
+        return entitlements
+    end
+    local Entitlement = require("../models/monetization").Entitlement
+    local rest = (bot and bot.rest) or (client and client.rest)
+    local http_client = (client and client.http) or (bot and bot.http) or (rest and rest.http) or nil
+    for i, item in ipairs(raw) do
+        entitlements[i] = Entitlement.new(item, http_client)
+    end
+    return entitlements
+end
+
 function AutocompleteContext.new(interaction, bot_or_client, focused_name, command)
     local self = setmetatable({}, AutocompleteContext)
     local bot, client = resolve_bot_and_client(bot_or_client)
@@ -66,6 +81,7 @@ function AutocompleteContext.new(interaction, bot_or_client, focused_name, comma
     self.bot = bot
     self.client = client
     self.command = command
+    self.entitlements = resolve_entitlements(interaction, bot, client)
 
     local data = interaction and interaction.data or {}
     self.options = flatten_options(data.options, {})

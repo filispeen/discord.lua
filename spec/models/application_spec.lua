@@ -149,6 +149,7 @@ describe("onboarding and monetization models", function()
                 calls[#calls + 1] = endpoint
                 if endpoint == "/applications/@me" then return { id = "app", name = "App" } end
                 if endpoint == "/applications/app/skus" then return { { id = "sku", application_id = "app", name = "Premium" } } end
+                if endpoint == "/applications/app/entitlements/e1" then return { id = "e1", application_id = "app", sku_id = "sku" } end
                 return { { id = "e1", application_id = "app", sku_id = "sku" } }
             end,
         }
@@ -159,11 +160,16 @@ describe("onboarding and monetization models", function()
         local app = client:application_info()
         local skus = client:fetch_skus()
         local entitlements = client:fetch_entitlements({ limit = 1 })
+        local entitlement = client:fetch_entitlement("e1")
 
         assert.equals("app", app.id)
         assert.equals("Premium", skus[1].name)
         assert.equals("e1", entitlements[1].id)
         assert.equals("/applications/app/entitlements?limit=1", calls[3])
+        assert.equals("e1", entitlement.id)
+        assert.equals("sku", entitlement.sku_id)
+        assert.equals(http, entitlement.http)
+        assert.equals("/applications/app/entitlements/e1", calls[4])
     end)
 
     it("emits typed and cached entitlement and subscription gateway events", function()

@@ -178,4 +178,31 @@ describe("ComponentContext", function()
         assert.equals("create", calls[1].kind)
         assert.equals("followup", calls[2].kind)
     end)
+
+    it("parses interaction.entitlements into typed Entitlement instances with http client", function()
+        local calls = {}
+        local http = {
+            post = function(_self, endpoint)
+                calls[#calls + 1] = endpoint
+            end,
+        }
+        local bot = { client = { http = http } }
+        local ctx = ComponentContext.new({
+            id = "11",
+            token = "tok11",
+            entitlements = {
+                { id = "ent2", sku_id = "sku2", application_id = "app2", type = 8 },
+            },
+            data = { custom_id = "btn_1", component_type = 2 },
+        }, bot)
+
+        assert.equals(1, #ctx.entitlements)
+        assert.equals("ent2", ctx.entitlements[1].id)
+        assert.equals(http, ctx.entitlements[1].http)
+        ctx.entitlements[1]:consume()
+        assert.equals("/applications/app2/entitlements/ent2/consume", calls[1])
+
+        local empty_ctx = ComponentContext.new({ id = "12", token = "tok12" }, nil)
+        assert.same({}, empty_ctx.entitlements)
+    end)
 end)

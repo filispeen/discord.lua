@@ -36,6 +36,57 @@ local function normalize_choices(choices)
     return out
 end
 
+local ALLOWED_FILE_TYPE_CATEGORIES = {
+    image = true,
+    video = true,
+    audio = true,
+}
+
+local function normalize_file_types(file_types, kind_name, option_type)
+    if file_types == nil then
+        return nil
+    end
+    if option_type ~= enums.OPTION_TYPE.ATTACHMENT then
+        error("option." .. kind_name .. " does not support file_types (only attachment options do)", 0)
+    end
+    if type(file_types) ~= "table" then
+        error("option." .. kind_name .. " file_types must be an array of strings", 0)
+    end
+    local count, max_index = 0, 0
+    for key in pairs(file_types) do
+        if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
+            error("option." .. kind_name .. " file_types must be an array of strings", 0)
+        end
+        count = count + 1
+        if key > max_index then
+            max_index = key
+        end
+    end
+    if count ~= max_index then
+        error("option." .. kind_name .. " file_types must not have gaps", 0)
+    end
+    if count > 10 then
+        error("option." .. kind_name .. " file_types supports at most 10 entries", 0)
+    end
+    local out = {}
+    for i, entry in ipairs(file_types) do
+        if type(entry) ~= "string" or entry == "" then
+            error("Invalid file_types entry at index " .. tostring(i), 0)
+        end
+        local is_valid = ALLOWED_FILE_TYPE_CATEGORIES[entry] == true
+            or (entry:sub(1, 1) == "." and #entry >= 2)
+        if not is_valid then
+            error(
+                "Invalid file_types entry at index " .. tostring(i)
+                    .. ": expected 'image', 'video', 'audio', or a dot-prefixed extension like '.pdf'",
+                0
+            )
+        end
+        out[i] = entry
+    end
+    return out
+end
+
 local function build_option(kind_name, option_type, name, description, opts)
     if type(name) ~= "string" or name == "" then
         error("option." .. kind_name .. " requires a non-empty string name", 0)
@@ -84,6 +135,9 @@ local function build_option(kind_name, option_type, name, description, opts)
     end
 
     if opts.channel_types ~= nil then option.channel_types = opts.channel_types end
+    if opts.file_types ~= nil then
+        option.file_types = normalize_file_types(opts.file_types, kind_name, option_type)
+    end
     if opts.name_localizations ~= nil then option.name_localizations = opts.name_localizations end
     if opts.description_localizations ~= nil then option.description_localizations = opts.description_localizations end
 

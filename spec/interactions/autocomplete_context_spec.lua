@@ -73,4 +73,29 @@ describe("AutocompleteContext", function()
         local ctx = AutocompleteContext.new(interaction, nil, "query")
         assert.is_nil(ctx.value)
     end)
+
+    it("parses interaction.entitlements into typed Entitlement instances with http client", function()
+        local calls = {}
+        local http = {
+            delete = function(_self, endpoint)
+                calls[#calls + 1] = endpoint
+            end,
+        }
+        local client = { http = http }
+        local ctx = AutocompleteContext.new({
+            entitlements = {
+                { id = "ent3", sku_id = "sku3", application_id = "app3", type = 8 },
+            },
+            data = { name = "search", options = {} },
+        }, client, "query")
+
+        assert.equals(1, #ctx.entitlements)
+        assert.equals("ent3", ctx.entitlements[1].id)
+        assert.equals(http, ctx.entitlements[1].http)
+        ctx.entitlements[1]:delete()
+        assert.equals("/applications/app3/entitlements/ent3", calls[1])
+
+        local empty_ctx = AutocompleteContext.new({ data = { name = "search", options = {} } }, nil, "query")
+        assert.same({}, empty_ctx.entitlements)
+    end)
 end)

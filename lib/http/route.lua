@@ -745,6 +745,10 @@ function Route:get_entitlements(application_id, params)
     return self.http:get("/applications/" .. application_id .. "/entitlements" .. query_string(params))
 end
 
+function Route:get_entitlement(application_id, entitlement_id)
+    return self.http:get("/applications/" .. application_id .. "/entitlements/" .. entitlement_id)
+end
+
 function Route:consume_entitlement(application_id, entitlement_id)
     return self.http:post("/applications/" .. application_id .. "/entitlements/" .. entitlement_id .. "/consume")
 end

@@ -30,6 +30,7 @@
 
 local class = require("../core/class")
 local bitwise = require("../core/bitwise")
+local json = require("../core/json_compat")
 local permission = require("../models/permission")
 
 local ComponentContext = class("ComponentContext")
@@ -57,7 +58,7 @@ end
 local function collect_component_values(components, into)
     for _, comp in ipairs(components or {}) do
         if comp.custom_id then
-            if comp.value ~= nil then
+            if comp.value ~= nil and comp.value ~= json.null then
                 into[comp.custom_id] = comp.value
             elseif comp.values ~= nil then
                 into[comp.custom_id] = comp.values
@@ -72,6 +73,21 @@ local function collect_component_values(components, into)
             collect_component_values(comp.components, into)
         end
     end
+end
+
+local function resolve_entitlements(interaction, bot, client)
+    local raw = interaction and interaction.entitlements
+    local entitlements = {}
+    if type(raw) ~= "table" or #raw == 0 then
+        return entitlements
+    end
+    local Entitlement = require("../models/monetization").Entitlement
+    local rest = (bot and bot.rest) or (client and client.rest)
+    local http_client = (client and client.http) or (bot and bot.http) or (rest and rest.http) or nil
+    for i, item in ipairs(raw) do
+        entitlements[i] = Entitlement.new(item, http_client)
+    end
+    return entitlements
 end
 
 function ComponentContext.new(interaction, bot_or_client)
@@ -92,6 +108,7 @@ function ComponentContext.new(interaction, bot_or_client)
     if self.guild == nil and interaction.guild_id then
         self.guild = { id = interaction.guild_id }
     end
+    self.entitlements = resolve_entitlements(interaction, bot, client)
     self.interaction_id = interaction.id
     self.interaction_token = interaction.token
     self._response_state = "initial"

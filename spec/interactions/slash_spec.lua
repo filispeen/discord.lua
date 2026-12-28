@@ -429,5 +429,41 @@ describe("SlashCommandContext", function()
             assert.equals("followup", calls[2].kind)
             assert.equals("public followup", calls[2].payload.content)
         end)
+
+        it("parses interaction.entitlements into typed Entitlement instances with http client", function()
+            local calls = {}
+            local http = {
+                post = function(_self, endpoint)
+                    calls[#calls + 1] = { method = "POST", endpoint = endpoint }
+                end,
+                delete = function(_self, endpoint)
+                    calls[#calls + 1] = { method = "DELETE", endpoint = endpoint }
+                end,
+            }
+            local client = { rest = { http = http } }
+            local ctx = slash.new({
+                id = "int1",
+                token = "tok1",
+                entitlements = {
+                    { id = "ent1", sku_id = "sku1", application_id = "app1", type = 8, consumed = false },
+                },
+                data = { name = "cmd", options = {} },
+            }, client)
+
+            assert.equals(1, #ctx.entitlements)
+            assert.equals("ent1", ctx.entitlements[1].id)
+            assert.equals(http, ctx.entitlements[1].http)
+            ctx.entitlements[1]:consume()
+            ctx.entitlements[1]:delete()
+            assert.is_true(ctx.entitlements[1].consumed)
+            assert.equals("/applications/app1/entitlements/ent1/consume", calls[1].endpoint)
+            assert.equals("/applications/app1/entitlements/ent1", calls[2].endpoint)
+
+            -- Fresh empty table per context when entitlements are absent
+            local empty1 = slash.new({ id = "2", token = "t2", data = { name = "a", options = {} } }, nil)
+            local empty2 = slash.new({ id = "3", token = "t3", data = { name = "b", options = {} } }, nil)
+            assert.same({}, empty1.entitlements)
+            assert.not_equals(empty1.entitlements, empty2.entitlements)
+        end)
     end)
 end)

@@ -29,8 +29,8 @@ end
 
 local option_fields = {
     "type", "name", "name_localizations", "description", "description_localizations",
-    "required", "choices", "autocomplete", "channel_types", "min_value", "max_value",
-    "min_length", "max_length",
+    "required", "choices", "autocomplete", "channel_types", "file_types", "min_value",
+    "max_value", "min_length", "max_length",
 }
 
 local function option_to_dict(option)
