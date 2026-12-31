@@ -1,0 +1,463 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      prerelease:
+        description: 'Whether this release is a pre-release'
+        type: boolean
+        required: false
+        default: false
+      has-artifact:
+        description: 'Whether the native bundle was pre-built by CI'
+        type: boolean
+        required: false
+        default: true
+      mode:
+        description: 'Release execution mode (full, github-only, or lit-only)'
+        type: string
+        required: false
+        default: 'full'
+      dry_run:
+        description: 'Prepare packages and checksums without publishing to GitHub, Lit, or Discord'
+        type: boolean
+        required: false
+        default: false
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Publish as pre-release'
+        type: boolean
+        required: false
+        default: false
+      mode:
+        description: 'Release execution mode'
+        type: choice
+        required: false
+        default: full
+        options:
+          - full
+          - github-only
+          - lit-only
+      dry_run:
+        description: 'Prepare packages and checksums without publishing to GitHub, Lit, or Discord'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Package & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      clean_version: ${{ steps.package.outputs.clean_version }}
+      prerelease: ${{ steps.package.outputs.prerelease }}
+      url: ${{ steps.gh_release.outputs.url }}
+
+    steps:
+      - name: Validate Tag Ref & Inputs
+        id: meta
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_HAS_ARTIFACT: ${{ inputs.has-artifact }}
+        run: |
+          set -euo pipefail
+          semver_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+          if [[ "$REF_TYPE" != "tag" || ! "$REF_NAME" =~ $semver_re ]]; then
+            echo "::error::Release workflow must run on a SemVer tag (vX.Y.Z or vX.Y.Z-prerelease). Got: ${REF_TYPE}/${REF_NAME}"
+            exit 1
+          fi
+
+          mode="${INPUT_MODE:-full}"
+          mode="${mode#"${mode%%[![:space:]]*}"}"
+          mode="${mode%"${mode##*[![:space:]]}"}"
+          if [[ "$mode" != "full" && "$mode" != "github-only" && "$mode" != "lit-only" ]]; then
+            echo "::error::Unsupported release mode: ${mode} (expected 'full', 'github-only', or 'lit-only')"
+            exit 1
+          fi
+
+          dry_run="false"
+          if [[ "$INPUT_DRY_RUN" == "true" ]]; then
+            dry_run="true"
+          fi
+
+          prerelease="false"
+          if [[ "$INPUT_PRERELEASE" == "true" || "$REF_NAME" == *-* ]]; then
+            prerelease="true"
+          fi
+
+          has_artifact="false"
+          if [[ "$EVENT_NAME" == "workflow_call" && "$INPUT_HAS_ARTIFACT" == "true" ]]; then
+            has_artifact="true"
+          fi
+
+          should_publish_github="false"
+          should_publish_lit="false"
+          if [[ "$mode" == "full" || "$mode" == "github-only" ]]; then
+            should_publish_github="true"
+          fi
+          if [[ "$mode" == "lit-only" || ( "$mode" == "full" && "$prerelease" != "true" ) ]]; then
+            should_publish_lit="true"
+          fi
+
+          {
+            echo "mode=$mode"
+            echo "dry_run=$dry_run"
+            echo "prerelease=$prerelease"
+            echo "has_artifact=$has_artifact"
+            echo "should_publish_github=$should_publish_github"
+            echo "should_publish_lit=$should_publish_lit"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Read tag message
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "+refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          obj_type = subprocess.check_output(
+              ["git", "cat-file", "-t", f"refs/tags/{tag}"],
+              text=True,
+              encoding="utf-8",
+              errors="replace",
+          ).strip()
+          raw = ""
+          if obj_type == "tag":
+              raw = subprocess.check_output(
+                  ["git", "tag", "-l", "--format=%(contents)", tag],
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+              ).strip()
+          Path("tag-message-raw.md").write_text((raw + "\n") if raw else "", encoding="utf-8", newline="\n")
+          PY
+
+      - name: Download native bundle artifact
+        if: ${{ steps.meta.outputs.has_artifact == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: discord-native-bundle
+          path: ${{ runner.temp }}/bundle-artifact
+
+      - name: Extract native bundle artifact
+        if: ${{ steps.meta.outputs.has_artifact == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xpf "$RUNNER_TEMP/bundle-artifact/native-bundle.tar" -C lib/bundle
+
+      - name: Build native bundle (fallback when no artifact)
+        if: ${{ steps.meta.outputs.has_artifact != 'true' }}
+        uses: ./.github/actions/setup-native-bundle
+        with:
+          save-cache: 'false'
+
+      - name: Set up Luvit & pinned dependencies
+        if: ${{ steps.meta.outputs.should_publish_lit == 'true' && steps.meta.outputs.dry_run != 'true' }}
+        uses: ./.github/actions/setup-luvit
+        with:
+          install-deps: 'true'
+
+      - name: Prepare Release Packages
+        id: package
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          PATCH_PACKAGE: ${{ steps.meta.outputs.should_publish_lit == 'true' || steps.meta.outputs.dry_run == 'true' }}
+        run: |
+          set -euo pipefail
+          args=(
+            --tag "$RELEASE_TAG"
+            --bundle-dir "lib/bundle"
+            --package-lua "package.lua"
+            --bundle-sha-out "bundle.sha256"
+            --tag-message-file "tag-message-raw.md"
+            --out-dir "release-out"
+            --prerelease "$IS_PRERELEASE"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [[ "$PATCH_PACKAGE" == "true" ]]; then
+            args+=(--patch-package-lua)
+          fi
+          python3 .github/scripts/prepare_release.py "${args[@]}"
+
+      - name: Publish GitHub Release
+        id: gh_release
+        if: ${{ steps.meta.outputs.should_publish_github == 'true' && steps.meta.outputs.dry_run != 'true' }}
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          files: |
+            release-out/${{ steps.package.outputs.linux_archive }}
+            release-out/${{ steps.package.outputs.windows_archive }}
+            release-out/${{ steps.package.outputs.checksum_file }}
+          name: ${{ steps.meta.outputs.prerelease == 'true' && format('discord.lua {0} (Pre-release)', steps.package.outputs.tag) || format('discord.lua {0}', steps.package.outputs.tag) }}
+          tag_name: ${{ steps.package.outputs.tag }}
+          body_path: release-out/release-body.md
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
+          fail_on_unmatched_files: true
+
+      - name: Set up SSH key for Lit
+        if: ${{ steps.meta.outputs.should_publish_lit == 'true' && steps.meta.outputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          LIT_SSH_PRIVATE_KEY: ${{ secrets.LIT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${LIT_SSH_PRIVATE_KEY}" ]]; then
+            echo "::error::LIT_SSH_PRIVATE_KEY secret is not configured."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$LIT_SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+
+      - name: Publish package to Lit
+        id: lit
+        if: ${{ steps.meta.outputs.should_publish_lit == 'true' && steps.meta.outputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          LIT_GITHUB_USERNAME: ${{ secrets.LIT_GITHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${LIT_GITHUB_USERNAME}" ]]; then
+            echo "::error::LIT_GITHUB_USERNAME secret is not configured."
+            exit 1
+          fi
+          lit auth "$LIT_GITHUB_USERNAME" "$LIT_GITHUB_USERNAME" ""
+          lit up
+          lit publish .
+
+      - name: Clean up SSH key
+        if: always()
+        shell: bash
+        run: rm -f ~/.ssh/id_rsa
+
+      - name: Update publish badge
+        uses: schneegans/dynamic-badges-action@v1.9.0
+        if: always() && !cancelled() && steps.meta.outputs.dry_run != 'true' && steps.meta.outputs.should_publish_lit == 'true'
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: ${{ secrets.GIST_ID }}
+          filename: lit-badge.json
+          label: Publish to LIT
+          message: ${{ steps.lit.outcome == 'success' && 'success' || 'failure' }}
+          color: ${{ steps.lit.outcome == 'success' && 'green' || 'red' }}
+
+      - name: Notify Discord
+        if: >-
+          always() && !cancelled() &&
+          steps.meta.outputs.dry_run != 'true' &&
+          steps.gh_release.outcome == 'success'
+        shell: bash
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_RELEASE_CHANNEL_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NOTIFY_ROLE_ID: ${{ vars.NOTIFY_RELEASE_ROLE || secrets.NOTIFY_RELEASE_ROLE }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          MODE: ${{ steps.meta.outputs.mode }}
+          RELEASE_TAG: ${{ steps.package.outputs.tag }}
+          CLEAN_VERSION: ${{ steps.package.outputs.clean_version }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          LINUX_ARCHIVE: ${{ steps.package.outputs.linux_archive }}
+          WINDOWS_ARCHIVE: ${{ steps.package.outputs.windows_archive }}
+          LINUX_SHA256: ${{ steps.package.outputs.linux_sha256 }}
+          WINDOWS_SHA256: ${{ steps.package.outputs.windows_sha256 }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          LIT_OUTCOME: ${{ steps.lit.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+          channel_id = os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+          webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+
+          use_bot = bool(token and channel_id)
+          if use_bot and not re.fullmatch(r"\d+", channel_id):
+              print("::warning::DISCORD_RELEASE_CHANNEL_ID is not a numeric snowflake; falling back or skipping.")
+              use_bot = False
+
+          if not use_bot and not webhook_url:
+              print("No Discord bot token/channel or webhook URL configured; skipping release notification.")
+              raise SystemExit(0)
+
+          changelog_path = Path("release-out/discord-changelog.md")
+          changelog = changelog_path.read_text(encoding="utf-8").strip() if changelog_path.is_file() else ""
+          if len(changelog) > 3500:
+              changelog = changelog[:3500].rstrip() + "\n..."
+
+          is_pre = os.environ.get("IS_PRERELEASE", "").lower() == "true"
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["CLEAN_VERSION"]
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+          release_url = os.environ.get("RELEASE_URL", "").strip()
+          if not release_url and repo:
+              release_url = f"{server_url}/{repo}/releases/tag/{tag}"
+
+          linux_archive = os.environ["LINUX_ARCHIVE"]
+          windows_archive = os.environ["WINDOWS_ARCHIVE"]
+          linux_sha = os.environ["LINUX_SHA256"]
+          windows_sha = os.environ["WINDOWS_SHA256"]
+          lit_outcome = os.environ.get("LIT_OUTCOME", "")
+          mode = os.environ.get("MODE", "")
+
+          title = f"discord.lua {tag} (Pre-release)" if is_pre else f"discord.lua {tag}"
+          color = 0xF39C12 if is_pre else 0x2ECC71
+
+          fields = []
+          if release_url:
+              fields.append({"name": "Download", "value": f"[GitHub Release]({release_url})", "inline": True})
+          if lit_outcome == "success":
+              fields.append({
+                  "name": "Lit Install",
+                  "value": f"`lit install filispeen/discord.lua@{version}`",
+                  "inline": True,
+              })
+          elif mode == "full" and lit_outcome == "failure":
+              fields.append({
+                  "name": "Lit Publish",
+                  "value": "Failed (check workflow logs)",
+                  "inline": True,
+              })
+          fields.append({
+              "name": "SHA-256 Checksums",
+              "value": f"**{linux_archive}:** `{linux_sha}`\n**{windows_archive}:** `{windows_sha}`",
+              "inline": False,
+          })
+
+          embed = {
+              "title": title,
+              "description": changelog,
+              "color": color,
+              "fields": fields,
+              "footer": {"text": "discord.lua Automated Release"},
+          }
+          if release_url:
+              embed["url"] = release_url
+
+          payload = {"embeds": [embed]}
+
+          role_id = os.environ.get("NOTIFY_ROLE_ID", "").strip()
+          if role_id:
+              role_match = re.fullmatch(r"(?:<@&)?(\d+)>?", role_id)
+              if role_match:
+                  clean_role_id = role_match.group(1)
+                  payload["content"] = f"<@&{clean_role_id}>"
+                  payload["allowed_mentions"] = {"roles": [clean_role_id]}
+              elif role_id in ("@everyone", "@here"):
+                  payload["content"] = role_id
+                  payload["allowed_mentions"] = {"parse": ["everyone"]}
+              else:
+                  print("::warning::Ignoring unrecognized NOTIFY_RELEASE_ROLE value.")
+
+          def redact(text: str) -> str:
+              for secret in (token, channel_id, webhook_url, role_id):
+                  if secret:
+                      text = text.replace(secret, "[REDACTED]")
+              return text
+
+          if use_bot:
+              url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
+              headers = {
+                  "Authorization": f"Bot {token}",
+                  "Content-Type": "application/json; charset=utf-8",
+                  "User-Agent": "discord.lua-Release-Notifier/1.0",
+              }
+          else:
+              url = webhook_url
+              headers = {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "User-Agent": "discord.lua-Release-Notifier/1.0",
+              }
+
+          req = urllib.request.Request(
+              url=url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers=headers,
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  resp.read()
+              print("Posted release announcement to Discord.")
+          except urllib.error.HTTPError as exc:
+              body = exc.read().decode("utf-8", errors="replace")[:500]
+              print(f"::warning::Failed to notify Discord (HTTP {exc.code}): {redact(body)}")
+          except Exception as exc:
+              print(f"::warning::Failed to notify Discord: {redact(str(exc))}")
+          PY
+
+      - name: Write Job Summary
+        if: always() && steps.package.outcome == 'success'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.package.outputs.tag }}
+          CLEAN_VERSION: ${{ steps.package.outputs.clean_version }}
+          MODE: ${{ steps.meta.outputs.mode }}
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          LINUX_SHA256: ${{ steps.package.outputs.linux_sha256 }}
+          WINDOWS_SHA256: ${{ steps.package.outputs.windows_sha256 }}
+          GH_OUTCOME: ${{ steps.gh_release.outcome }}
+          GH_URL: ${{ steps.gh_release.outputs.url }}
+          LIT_OUTCOME: ${{ steps.lit.outcome }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Release Summary: \`${RELEASE_TAG}\`"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| Version | \`${CLEAN_VERSION}\` |"
+            echo "| Mode | \`${MODE}\` (dry-run: \`${DRY_RUN}\`) |"
+            echo "| Pre-release | \`${IS_PRERELEASE}\` |"
+            echo "| GitHub Release | \`${GH_OUTCOME}\` ${GH_URL:+([link](${GH_URL}))} |"
+            echo "| Lit Publish | \`${LIT_OUTCOME}\` |"
+            echo "| Linux SHA-256 | \`${LINUX_SHA256}\` |"
+            echo "| Windows SHA-256 | \`${WINDOWS_SHA256}\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"

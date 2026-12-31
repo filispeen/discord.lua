@@ -2,49 +2,72 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
     tags:
       - "v[0-9]*.[0-9]*.[0-9]*"
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'hooks/**'
+      - 'mkdocs.yml'
+      - 'requirements-docs.txt'
+      - '.gitignore'
+      - 'LICENSE'
   pull_request:
-    branches: [main, master]
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'hooks/**'
+      - 'mkdocs.yml'
+      - 'requirements-docs.txt'
+      - '.gitignore'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/master' }}
 
 jobs:
   lint:
     name: Lint with luacheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Lua/LuaRocks
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
 
       - name: Cache luacheck
         id: luacheck-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
-          path: |
-            /usr/local/lib/luarocks
-            /usr/local/share/lua/5.1
-            /usr/local/lib/lua/5.1
-            /usr/local/bin/luacheck
-          key: luacheck-lua5.1-${{ runner.os }}-v1
+          path: ~/.luarocks
+          key: luacheck-lua5.1-${{ runner.os }}-${{ runner.arch }}-v2
 
       - name: Install luacheck
         if: steps.luacheck-cache.outputs.cache-hit != 'true'
-        run: sudo luarocks install luacheck
+        run: |
+          set -euo pipefail
+          luarocks --local --lua-version=5.1 install luacheck
 
       - name: Run luacheck
-        run: luacheck --no-unused-args .
+        run: |
+          set -euo pipefail
+          eval "$(luarocks --local path --bin --lua-version=5.1)"
+          luacheck --no-unused-args .
 
       - name: Update lint badge
         uses: schneegans/dynamic-badges-action@v1.9.0
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
           auth: ${{ secrets.GIST_SECRET }}
           gistID: ${{ secrets.GIST_ID }}
@@ -56,73 +79,85 @@ jobs:
   test:
     name: Run busted tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Restore native bundle cache
-        id: native-bundle-cache
-        uses: actions/cache/restore@v4
+      - name: Set up native bundle
+        uses: ./.github/actions/setup-native-bundle
         with:
-          path: |
-            lib/bundle/linux-x64/bin
-            lib/bundle/linux-x64/lib
-            lib/bundle/windows-x64/bin
-            lib/bundle/windows-x64/dll
-          key: native-bundle-${{ runner.os }}-${{ hashFiles('scripts/build-minimal-ffmpeg.sh') }}
-
-      - name: Build native bundle
-        if: steps.native-bundle-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-minimal-ffmpeg.sh
+          save-cache: ${{ github.ref_type != 'tag' && 'true' || 'false' }}
 
       - name: Install Lua/LuaRocks
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks libsodium-dev
 
-      - name: Install lit/luvi/luvit
-        run: |
-          curl -L https://github.com/luvit/lit/raw/master/get-lit.sh | sh
-          sudo install lit luvi luvit /usr/local/bin/
-
-      - name: Restore library cache
-        id: library-cache
-        uses: actions/cache/restore@v4
+      - name: Set up Luvit & pinned dependencies
+        uses: ./.github/actions/setup-luvit
         with:
-          path: deps
-          key: lit-deps-${{ runner.os }}-${{ hashFiles('package.lua') }}
-
-      - name: Install luvit dependencies
-        if: steps.library-cache.outputs.cache-hit != 'true'
-        run: lit install luvit/coro-http luvit/coro-websocket luvit/secure-socket luvit/json
+          install-deps: 'true'
 
       - name: Validate native bundle installer
-        env:
-          BUNDLE_INSTALL_DRY_RUN: 1
-        run: luvit install.lua
+        run: |
+          set -euo pipefail
+          tmpdir="$(mktemp -d "${RUNNER_TEMP}/install-check.XXXXXX")"
+          trap 'rm -rf "$tmpdir"' EXIT
+          cp install.lua "$tmpdir/install.lua"
+          sed 's/version = "REPLACE_ME"/version = "0.0.0-ci"/' package.lua > "$tmpdir/package.lua"
+          expected="https://github.com/filispeen/discord.lua/releases/download/v0.0.0-ci/discord-bundle-linux-x64.tar.xz"
+          actual="$(BUNDLE_INSTALL_DRY_RUN=1 luvit "$tmpdir/install.lua")"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Unexpected installer dry-run URL: got '$actual', expected '$expected'"
+            exit 1
+          fi
+          echo "Validated installer dry-run URL: $actual"
 
       - name: Cache busted
         id: busted-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
-          path: |
-            /usr/local/lib/luarocks
-            /usr/local/share/lua/5.1
-            /usr/local/lib/lua/5.1
-            /usr/local/bin/busted
-          key: busted-lua5.1-${{ runner.os }}-v1
+          path: ~/.luarocks
+          key: busted-lua5.1-${{ runner.os }}-${{ runner.arch }}-v2
 
       - name: Install busted
         if: steps.busted-cache.outputs.cache-hit != 'true'
-        run: sudo luarocks install busted
+        run: |
+          set -euo pipefail
+          luarocks --local --lua-version=5.1 install busted
 
       - name: Run busted tests
         run: |
-          eval "$(luarocks path --lua-version=5.1)"
-          LUA_PATH="./spec/?.lua;./deps/?.lua;./deps/?/init.lua;${LUA_PATH}"           exec luvit spec/busted_runner.lua -p _spec.lua -r spec
+          set -euo pipefail
+          eval "$(luarocks --local path --bin --lua-version=5.1)"
+          LUA_PATH="./spec/?.lua;./deps/?.lua;./deps/?/init.lua;${LUA_PATH:-}" \
+            exec luvit spec/busted_runner.lua -p _spec.lua -r spec
+
+      - name: Run CI script unit tests
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+
+      - name: Pack native bundle artifact for release
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        run: |
+          set -euo pipefail
+          tar -C lib/bundle -cf "$RUNNER_TEMP/native-bundle.tar" \
+            linux-x64/bin linux-x64/lib windows-x64/bin windows-x64/dll
+
+      - name: Upload native bundle artifact
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: discord-native-bundle
+          path: ${{ runner.temp }}/native-bundle.tar
+          retention-days: 1
+          compression-level: 1
 
       - name: Update test badge
         uses: schneegans/dynamic-badges-action@v1.9.0
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
           auth: ${{ secrets.GIST_SECRET }}
           gistID: ${{ secrets.GIST_ID }}
@@ -131,59 +166,14 @@ jobs:
           message: ${{ job.status }}
           color: ${{ job.status == 'success' && 'green' || 'red' }}
 
-  native-bundle-cache:
-    name: Cache native bundle
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Restore native bundle cache
-        id: native-bundle-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            lib/bundle/linux-x64/bin
-            lib/bundle/linux-x64/lib
-            lib/bundle/windows-x64/bin
-            lib/bundle/windows-x64/dll
-          key: native-bundle-${{ runner.os }}-${{ hashFiles('scripts/build-minimal-ffmpeg.sh') }}
-
-      - name: Build native bundle
-        if: steps.native-bundle-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-minimal-ffmpeg.sh
-
-      - name: Restore library cache
-        id: library-cache
-        uses: actions/cache@v4
-        with:
-          path: deps
-          key: lit-deps-${{ runner.os }}-${{ hashFiles('package.lua') }}
-
-      - name: Install lit
-        if: steps.library-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -L https://github.com/luvit/lit/raw/master/get-lit.sh | sh
-          echo "$PWD" >> $GITHUB_PATH
-
-      - name: Install libraries
-        if: steps.library-cache.outputs.cache-hit != 'true'
-        run: |
-          ./lit up
-          ./lit install
-
-  discord-notify:
-    name: Discord notification
+  release:
+    name: Publish Release
     needs: [lint, test]
-    if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Send notification
-        uses: filispeen/discord-notifier@v1
-        with:
-          webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    uses: ./.github/workflows/release.yml
+    with:
+      prerelease: ${{ contains(github.ref_name, '-') }}
+      has-artifact: true
+    secrets: inherit
+    permissions:
+      contents: write
