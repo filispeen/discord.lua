@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import logging
 import os
 import platform
+import sys
 import urllib.parse
 
 import discord
@@ -23,6 +25,8 @@ from common import (
 
 
 async def run() -> None:
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+
     http_base = os.environ.get("BENCH_HTTP_BASE", "").rstrip("/")
     if not http_base:
         raise RuntimeError("BENCH_HTTP_BASE environment variable is required")
@@ -85,50 +89,61 @@ async def run() -> None:
 
     async def driver() -> None:
         nonlocal t_burst_start, lookup_ops_per_sec, cache_rss_mb
-        await asyncio.wait_for(ready_done.wait(), timeout=30.0)
+        try:
+            await asyncio.wait_for(ready_done.wait(), timeout=30.0)
 
-        # Measure cache lookup speed across hydrated guilds/channels/members.
-        guilds_list = list(bot.guilds)
-        sample_pairs: list[tuple[int, int, int]] = []
-        for g in guilds_list:
-            ch_id = g.channels[0].id if g.channels else 0
-            mem_id = g.members[0].id if g.members else 0
-            sample_pairs.append((g.id, ch_id, mem_id))
+            # Measure cache lookup speed across hydrated guilds/channels/members.
+            guilds_list = list(bot.guilds)
+            sample_pairs: list[tuple[int, int, int]] = []
+            for g in guilds_list:
+                ch_id = g.channels[0].id if g.channels else 0
+                mem_id = g.members[0].id if g.members else 0
+                sample_pairs.append((g.id, ch_id, mem_id))
 
-        lookups = 10_000
-        if sample_pairs:
-            t_lk0 = now_ns()
-            pair_len = len(sample_pairs)
-            for i in range(lookups):
-                gid, cid, mid = sample_pairs[i % pair_len]
-                g = bot.get_guild(gid)
-                if g is not None:
-                    _ = g.get_channel(cid)
-                    _ = g.get_member(mid)
-            t_lk1 = now_ns()
-            lookup_sec = max((t_lk1 - t_lk0) / 1_000_000_000.0, 1e-9)
-            lookup_ops_per_sec = round((lookups * 3) / lookup_sec, 1)
+            lookups = 10_000
+            if sample_pairs:
+                t_lk0 = now_ns()
+                pair_len = len(sample_pairs)
+                for i in range(lookups):
+                    gid, cid, mid = sample_pairs[i % pair_len]
+                    g = bot.get_guild(gid)
+                    if g is not None:
+                        _ = g.get_channel(cid)
+                        _ = g.get_member(mid)
+                t_lk1 = now_ns()
+                lookup_sec = max((t_lk1 - t_lk0) / 1_000_000_000.0, 1e-9)
+                lookup_ops_per_sec = round((lookups * 3) / lookup_sec, 1)
 
-        gc.collect()
-        cache_rss_mb = read_memory_mb()["rss_mb"]
+            gc.collect()
+            cache_rss_mb = read_memory_mb()["rss_mb"]
 
-        if expected_messages > 0:
-            t_burst_start = now_ns()
-            await asyncio.to_thread(http_post_json, f"{http_origin}/bench/start-messages")
-            await asyncio.wait_for(burst_done.wait(), timeout=60.0)
-        else:
-            t_burst_start = now_ns()
-            burst_done.set()
-
-        await bot.close()
+            if expected_messages > 0:
+                t_burst_start = now_ns()
+                await asyncio.to_thread(http_post_json, f"{http_origin}/bench/start-messages")
+                await asyncio.wait_for(burst_done.wait(), timeout=60.0)
+            else:
+                t_burst_start = now_ns()
+                burst_done.set()
+        finally:
+            await bot.close()
 
     t_start = now_ns()
     driver_task = asyncio.create_task(driver())
+    start_failed = False
     try:
         async with bot:
             await bot.start("BENCH_FAKE_TOKEN")
-    finally:
+    except BaseException:
+        start_failed = True
         if not driver_task.done():
+            driver_task.cancel()
+        raise
+    finally:
+        if start_failed:
+            if not driver_task.done():
+                driver_task.cancel()
+            await asyncio.gather(driver_task, return_exceptions=True)
+        else:
             await driver_task
 
     post_mem = read_memory_mb()

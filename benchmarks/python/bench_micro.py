@@ -18,6 +18,7 @@ from common import (
     now_ns,
     ns_to_ms,
     read_memory_mb,
+    sample_bot_user_payload,
     sample_guild_payload,
     sample_message_payload,
 )
@@ -118,6 +119,7 @@ async def run() -> None:
     intents = discord.Intents(guilds=True, guild_messages=True, message_content=True)
     bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
     state = bot._connection
+    state.user = discord.ClientUser(state=state, data=sample_bot_user_payload())  # type: ignore[arg-type]
     guild = discord.Guild(data=sample_guild_payload(), state=state)  # type: ignore[arg-type]
     channel = guild.channels[0]
 
@@ -162,6 +164,16 @@ async def run() -> None:
 
             channel_ids = [300_000_000_000_000_000 + i for i in range(10)]
 
+            # 429 retry-after recovery BEFORE throughput bursts so global 50 req/s bucket is fresh
+            rl_route = discord.http.Route("POST", "/channels/{channel_id}/messages", channel_id=429000)
+            t0 = now_ns()
+            resp = await http_client.request(rl_route, json={"content": "retry-test"})
+            rl_elapsed_ms = ns_to_ms(now_ns() - t0)
+            results["rest_429_recovery"] = {
+                "ok": isinstance(resp, dict) and "id" in resp,
+                "elapsed_ms": round(rl_elapsed_ms, 3),
+            }
+
             # Sequential
             t0 = now_ns()
             for i in range(rest_seq_iters):
@@ -182,16 +194,6 @@ async def run() -> None:
             t0 = now_ns()
             await asyncio.gather(*(_send_one(i) for i in range(rest_conc_iters)))
             results["rest_concurrent"] = _metric(rest_conc_iters, now_ns() - t0, concurrency=10)
-
-            # 429 retry-after recovery
-            rl_route = discord.http.Route("POST", "/channels/{channel_id}/messages", channel_id=429000)
-            t0 = now_ns()
-            resp = await http_client.request(rl_route, json={"content": "retry-test"})
-            rl_elapsed_ms = ns_to_ms(now_ns() - t0)
-            results["rest_429_recovery"] = {
-                "ok": isinstance(resp, dict) and "id" in resp,
-                "elapsed_ms": round(rl_elapsed_ms, 3),
-            }
         finally:
             await http_client.close()
 

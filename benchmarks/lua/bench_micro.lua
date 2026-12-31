@@ -134,6 +134,17 @@ local function run_benchmarks()
             channel_ids[i + 1] = string.format("3000000000000000%02d", i)
         end
 
+        -- 429 retry-after recovery BEFORE throughput bursts so global 50 req/s bucket is fresh
+        t0 = common.now_ns()
+        local rl_ok, rl_resp = pcall(function()
+            return http_client:post("/channels/429000/messages", { content = "retry-test" })
+        end)
+        local rl_elapsed_ms = common.ns_to_ms(common.now_ns() - t0)
+        results.rest_429_recovery = {
+            ok = rl_ok and type(rl_resp) == "table" and rl_resp.id ~= nil,
+            elapsed_ms = common.round(rl_elapsed_ms, 3),
+        }
+
         -- Sequential
         t0 = common.now_ns()
         for i = 0, rest_seq_iters - 1 do
@@ -181,17 +192,6 @@ local function run_benchmarks()
             error("Concurrent REST benchmark failed: " .. tostring(worker_err), 0)
         end
         results.rest_concurrent = metric(rest_conc_iters, common.now_ns() - t0, { concurrency = concurrency })
-
-        -- 429 retry-after recovery
-        t0 = common.now_ns()
-        local rl_ok, rl_resp = pcall(function()
-            return http_client:post("/channels/429000/messages", { content = "retry-test" })
-        end)
-        local rl_elapsed_ms = common.ns_to_ms(common.now_ns() - t0)
-        results.rest_429_recovery = {
-            ok = rl_ok and type(rl_resp) == "table" and rl_resp.id ~= nil,
-            elapsed_ms = common.round(rl_elapsed_ms, 3),
-        }
     end
 
     local mem = common.read_memory_mb()

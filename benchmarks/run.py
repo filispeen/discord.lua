@@ -1048,6 +1048,7 @@ def main() -> int:
                     msg = f"startup/{t} failed: {exc}"
                     print(f"[error] {msg}", file=sys.stderr)
                     errors.append(msg)
+                    exit_code = 1
 
         if "gateway" in requested_suites and mock_thread is not None:
             results["gateway"] = {}
@@ -1063,6 +1064,7 @@ def main() -> int:
                     msg = f"gateway/{t} failed: {exc}"
                     print(f"[error] {msg}", file=sys.stderr)
                     errors.append(msg)
+                    exit_code = 1
 
         if "micro" in requested_suites:
             results["micro"] = {}
@@ -1079,6 +1081,7 @@ def main() -> int:
                     msg = f"micro/{t} failed: {exc}"
                     print(f"[error] {msg}", file=sys.stderr)
                     errors.append(msg)
+                    exit_code = 1
 
         if "live" in requested_suites:
             token_present = bool(
@@ -1101,6 +1104,7 @@ def main() -> int:
                         msg = f"live/{t} failed: {exc}"
                         print(f"[error] {msg}", file=sys.stderr)
                         errors.append(msg)
+                        exit_code = 1
     finally:
         if mock_thread is not None:
             mock_thread.stop()

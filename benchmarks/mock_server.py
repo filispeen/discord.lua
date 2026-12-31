@@ -447,6 +447,9 @@ class MockDiscordServer:
                 {},
             )
 
+        if method == "GET" and path == "/api/v10/gateway":
+            return 200, "OK", _json_dumps_bytes({"url": self.ws_url}), {}
+
         if method == "GET" and path == "/api/v10/gateway/bot":
             return 200, "OK", _json_dumps_bytes(make_gateway_bot_payload(self.ws_url)), {}
 

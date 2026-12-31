@@ -85,7 +85,7 @@ jobs:
 
       - name: Set up Node.js
         if: contains(inputs.targets, 'all') || contains(inputs.targets, 'js')
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
 
@@ -232,7 +232,7 @@ jobs:
 
       - name: Set up Node.js
         if: matrix.target == 'js'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
 

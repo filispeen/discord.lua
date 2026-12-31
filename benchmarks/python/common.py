@@ -72,6 +72,22 @@ def get_token() -> str:
     return os.environ.get("DISCORD_BOT_TOKEN") or os.environ.get("DISCORD_BOT_TOKEN_RAW") or ""
 
 
+def sample_bot_user_payload() -> dict[str, Any]:
+    return {
+        "id": "100000000000000001",
+        "username": "BenchBot",
+        "discriminator": "0",
+        "global_name": "BenchBot",
+        "avatar": None,
+        "bot": True,
+        "system": False,
+        "mfa_enabled": True,
+        "verified": True,
+        "flags": 0,
+        "public_flags": 0,
+    }
+
+
 def sample_message_payload(content: str = "!ping arg1 arg2") -> dict[str, Any]:
     return {
         "id": "600000000000000001",

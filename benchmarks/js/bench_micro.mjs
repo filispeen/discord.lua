@@ -167,6 +167,15 @@ if (httpBase) {
   const rest = new REST({ version: '10', api: apiRoot }).setToken('BENCH_FAKE_TOKEN');
   const channelIds = Array.from({ length: 10 }, (_, i) => String(300_000_000_000_000_000n + BigInt(i)));
 
+  // 429 retry-after recovery BEFORE throughput bursts so global 50 req/s bucket is fresh
+  t0 = nowNs();
+  const rlResp = await rest.post(Routes.channelMessages('429000'), { body: { content: 'retry-test' } });
+  const rlElapsedMs = nsToMs(nowNs() - t0);
+  results.rest_429_recovery = {
+    ok: Boolean(rlResp && typeof rlResp === 'object' && 'id' in rlResp),
+    elapsed_ms: Number(rlElapsedMs.toFixed(3)),
+  };
+
   // Sequential
   t0 = nowNs();
   for (let i = 0; i < restSeqIters; i += 1) {
@@ -190,15 +199,6 @@ if (httpBase) {
   t0 = nowNs();
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   results.rest_concurrent = metric(restConcIters, nowNs() - t0, { concurrency });
-
-  // 429 retry-after recovery
-  t0 = nowNs();
-  const rlResp = await rest.post(Routes.channelMessages('429000'), { body: { content: 'retry-test' } });
-  const rlElapsedMs = nsToMs(nowNs() - t0);
-  results.rest_429_recovery = {
-    ok: Boolean(rlResp && typeof rlResp === 'object' && 'id' in rlResp),
-    elapsed_ms: Number(rlElapsedMs.toFixed(3)),
-  };
 }
 
 const mem = readMemoryMb();
