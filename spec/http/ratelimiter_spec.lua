@@ -179,5 +179,66 @@ describe("ratelimiter", function()
             assert.equals(5, bucket.reset_after)
             assert.is_true(bucket:isRateLimited())
         end)
+
+        it("anchors the global 1s window at the first request instead of the last", function()
+            local manager = ratelimiter.Manager.new({ global_limit = 2 })
+            assert.is_true(manager:consume_global(100.0))
+            assert.equals(100.0, manager.global_window_start)
+            assert.is_true(manager:consume_global(100.6))
+            assert.is_true(manager:is_global_rate_limited(100.6))
+            assert.is_true(math.abs(manager:get_global_retry_after(100.6) - 0.4) < 0.001)
+            assert.is_false(manager:is_global_rate_limited(101.0))
+            assert.equals(2, manager.global_remaining)
+        end)
+
+        it("supports disabling preemptive global limit while honoring server 429s", function()
+            local manager = ratelimiter.Manager.new({ global_limit = false })
+            assert.equals(0, manager.global_limit)
+            assert.is_true(manager:consume_global(100.0))
+            assert.is_false(manager:is_global_rate_limited(100.0))
+
+            manager:update_global({
+                ["x-ratelimit-global"] = "true",
+                ["retry-after"] = "1.5",
+            })
+            assert.is_true(manager:is_global_rate_limited())
+        end)
+
+        it("acquires a bucket and global token in one call and sweeps lazily", function()
+            local manager = ratelimiter.Manager.new({ global_limit = 5 })
+            local ok, wait = manager:acquire("POST:/channels/999/messages")
+            assert.is_true(ok)
+            assert.equals(0, wait)
+
+            local ok2, wait2 = manager:acquire("POST:/channels/999/messages")
+            assert.is_false(ok2)
+            assert.is_true(wait2 > 0)
+
+            local bucket = manager:get_bucket("POST:/channels/888/messages")
+            bucket.expires_at = 1
+            manager._next_sweep_at = 100
+            manager:get_bucket("POST:/channels/777/messages", 50)
+            assert.is_not_nil(manager.buckets["POST:/channels/888/messages"])
+            manager:get_bucket("POST:/channels/777/messages", 101)
+            assert.is_nil(manager.buckets["POST:/channels/888/messages"])
+        end)
+
+        it("does not leak bucket tokens when global consumption is blocked and normalizes negative global_limit", function()
+            local neg = ratelimiter.Manager.new({ global_limit = -5 })
+            assert.equals(0, neg.global_limit)
+
+            local manager = ratelimiter.Manager.new({ global_limit = 5 })
+            local bucket = manager:get_bucket("POST:/channels/555/messages")
+            bucket.limit = 5
+            bucket.remaining = 5
+            manager.global_remaining = 0
+            manager.global_time_remaining = 0
+            manager.global_reset = os.time() + 10
+
+            local ok, wait = manager:acquire("POST:/channels/555/messages")
+            assert.is_false(ok)
+            assert.is_true(wait > 0)
+            assert.equals(5, bucket.remaining)
+        end)
     end)
 end)
