@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest an improvement or new Discord API feature for discord.lua
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Before submitting:** Check existing issues and the documentation first.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gateway / Sharding
+        - REST / Rate limits
+        - Commands / Interactions
+        - UI Components / Views
+        - Voice / Native Bundle
+        - Documentation
+        - CI / Release
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: discord-api-ref
+    attributes:
+      label: Discord API documentation link (optional)
+      description: If this relates to a specific Discord API endpoint, event, or payload field, link it here.
+      placeholder: https://discord.com/developers/docs/...
+    validations:
+      required: false
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Problem & Proposed Lua API
+      description: Explain the use case, what is missing today, and what Lua API you would expect.
+      placeholder: |
+        Problem:
+
+        Proposed solution / API example:
+
+        Alternatives considered (optional):
+    validations:
+      required: true

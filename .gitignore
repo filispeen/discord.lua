@@ -33,6 +33,7 @@ examples/*debug*.lua
 !README.md
 !docs/
 !docs/**/*.md
+!.github/PULL_REQUEST_TEMPLATE.md
 site/
 
 # Hidden files and directories (keep repository configuration)

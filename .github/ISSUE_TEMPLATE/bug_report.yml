@@ -1,0 +1,69 @@
+name: Bug report
+description: Report a bug or unexpected behavior in discord.lua
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Before submitting:** Please search existing issues and verify the issue occurs on the latest release.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gateway / Sharding
+        - REST / Rate limits
+        - Commands / Interactions
+        - UI Components / Views
+        - Voice / Native Bundle
+        - Documentation
+        - CI / Release
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: Please include your discord.lua version, Luvit version, and OS / architecture.
+      placeholder: discord.lua v1.6.0, luvit 2.18.1, Ubuntu 24.04 x64
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened & Steps to reproduce
+      description: Describe the expected vs actual behavior and provide steps to reproduce.
+      placeholder: |
+        Expected behavior:
+
+        Actual behavior:
+
+        Steps to reproduce:
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction snippet
+      description: Paste a minimal Lua snippet (without your bot token!) that reproduces the issue.
+      render: lua
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output / Logs
+      description: Paste any relevant stack trace or error message (redact any tokens or secrets).
+      render: text
+    validations:
+      required: false

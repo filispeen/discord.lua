@@ -1,0 +1,479 @@
+name: Repo Activity (Discord)
+
+on:
+  issues:
+    types: [opened, closed, reopened]
+  pull_request_target:
+    types: [opened, closed, reopened]
+  push:
+    branches:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  notify-commit:
+    name: Notify Discord Commit
+    if: ${{ github.event_name == 'push' && !github.event.deleted && !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Send Discord Push Embed
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_REPO_ACTIVITY_CHANNEL_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          IS_CREATED: ${{ github.event.created }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+          BASE_REF: ${{ github.event.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          MAX_FILES: "8"
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timezone
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          ZERO_SHA = "0" * 40
+          FOOTER = {
+              "text": "GitHub Actions",
+              "icon_url": "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png",
+          }
+
+          token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+          channel_id = os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+          webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+
+          use_bot = bool(token and channel_id)
+          if use_bot and not re.fullmatch(r"[0-9]+", channel_id):
+              print("::warning::DISCORD_REPO_ACTIVITY_CHANNEL_ID is not a numeric snowflake; falling back or skipping.")
+              use_bot = False
+
+          if webhook_url and not webhook_url.startswith("https://"):
+              print("::warning::DISCORD_WEBHOOK_URL must use https://; ignoring.")
+              webhook_url = ""
+
+          if not use_bot and not webhook_url:
+              print("No Discord bot token/channel or webhook URL configured; skipping.")
+              raise SystemExit(0)
+
+          secrets_to_redact = [s for s in (token, channel_id, webhook_url) if s]
+          if webhook_url:
+              for part in urllib.parse.urlparse(webhook_url).path.split("/"):
+                  if len(part) >= 12:
+                      secrets_to_redact.append(part)
+
+
+          def redact(text: str) -> str:
+              for secret in secrets_to_redact:
+                  text = text.replace(secret, "[REDACTED]")
+              return text
+
+
+          def send_embed(embed: dict) -> None:
+              if use_bot:
+                  url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
+                  headers = {
+                      "Authorization": f"Bot {token}",
+                      "Content-Type": "application/json; charset=utf-8",
+                      "User-Agent": "discord.lua-Repo-Activity/1.0",
+                  }
+              else:
+                  url = webhook_url
+                  headers = {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "User-Agent": "discord.lua-Repo-Activity/1.0",
+                  }
+              payload = {
+                  "embeds": [embed],
+                  "allowed_mentions": {"parse": []},
+              }
+              req = urllib.request.Request(
+                  url=url,
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers=headers,
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      resp.read()
+                  print("Sent Discord activity embed.")
+              except urllib.error.HTTPError as exc:
+                  body = exc.read().decode("utf-8", errors="replace")[:500]
+                  print(f"::warning::Discord API returned HTTP {exc.code}: {redact(body)}")
+              except Exception as exc:
+                  print(f"::warning::Failed to send Discord notification: {redact(str(exc))}")
+
+
+          def git(*args: str) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+          def truncate(text: str, limit: int) -> str:
+              text = (text or "").strip()
+              if len(text) > limit:
+                  return text[: limit - 3].rstrip() + "..."
+              return text
+
+
+          def safe_inline_code(text: str, limit: int = 200) -> str:
+              cleaned = truncate(text.replace("`", "'").replace("\n", " ").replace("\r", " "), limit)
+              return f"`{cleaned}`"
+
+
+          def safe_md_link(label: str, url: str, max_label: int = 120) -> str:
+              clean_label = truncate(
+                  label.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\r", " "),
+                  max_label,
+              )
+              if len(clean_label) + len(url) + 4 <= 1024:
+                  return f"[{clean_label}]({url})"
+              safe_lbl = clean_label.replace("`", "'")
+              return f"`{safe_lbl}`"
+
+
+          def format_author(login: str, server_url: str) -> str:
+              if login.endswith("[bot]"):
+                  return f"`{login}`"
+              author_url = f"{server_url}/{urllib.parse.quote(login, safe='')}"
+              return safe_md_link(login, author_url)
+
+
+          def quote_path(value: str) -> str:
+              return urllib.parse.quote(value, safe="/")
+
+
+          server_url = os.environ.get("SERVER_URL", "https://github.com").rstrip("/")
+          repo = os.environ.get("REPO", "")
+          ref_name = os.environ.get("REF_NAME", "")
+          default_branch = os.environ.get("DEFAULT_BRANCH", "master")
+          current_sha = os.environ.get("CURRENT_SHA", "")
+          before_sha = os.environ.get("BEFORE_SHA", "")
+          is_created = os.environ.get("IS_CREATED", "").lower() == "true"
+          base_ref = os.environ.get("BASE_REF", "")
+          actor = os.environ.get("ACTOR", "") or "unknown"
+          max_files = max(1, int(os.environ.get("MAX_FILES", "8")))
+          timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as fh:
+              ev = json.load(fh)
+
+          branch_url = f"{server_url}/{repo}/tree/{quote_path(ref_name)}"
+
+          if is_created or before_sha == ZERO_SHA:
+              fetch_proc = git("fetch", "--no-tags", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
+              if fetch_proc.returncode != 0:
+                  print(f"::warning::git fetch failed during branch detection: {fetch_proc.stderr.strip()}")
+              base_branch = ""
+              base_sha = ""
+
+              if base_ref:
+                  candidate = base_ref.removeprefix("refs/heads/")
+                  if candidate != ref_name and git("rev-parse", "--verify", f"refs/remotes/origin/{candidate}").returncode == 0:
+                      mb = git("merge-base", current_sha, f"refs/remotes/origin/{candidate}").stdout.strip()
+                      if mb:
+                          base_branch = candidate
+                          base_sha = mb
+
+              if not base_branch:
+                  best_key = None
+                  refs_out = git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/").stdout.splitlines()
+                  for remote_ref in refs_out:
+                      branch = remote_ref.removeprefix("refs/remotes/origin/")
+                      if branch in ("HEAD", ref_name):
+                          continue
+                      mb = git("merge-base", current_sha, remote_ref).stdout.strip()
+                      if not mb:
+                          continue
+                      ahead_out = git("rev-list", "--count", f"{mb}..{current_sha}").stdout.strip()
+                      behind_out = git("rev-list", "--count", f"{mb}..{remote_ref}").stdout.strip()
+                      ahead = int(ahead_out) if ahead_out.isdigit() else 999999
+                      behind = int(behind_out) if behind_out.isdigit() else 999999
+                      key = (ahead, 0 if branch == default_branch else 1, behind)
+                      if best_key is None or key < best_key:
+                          best_key = key
+                          base_branch = branch
+                          base_sha = mb
+
+              if not base_sha:
+                  base_sha = current_sha
+
+              base_short = git("rev-parse", "--short", base_sha).stdout.strip() or base_sha[:7]
+              base_commit_url = f"{server_url}/{repo}/commit/{base_sha}"
+              if base_branch:
+                  base_branch_url = f"{server_url}/{repo}/tree/{quote_path(base_branch)}"
+                  based_on = f"{safe_md_link(base_branch, base_branch_url)} ([`{base_short}`]({base_commit_url}))"
+              else:
+                  based_on = f"[`{base_short}`]({base_commit_url})"
+
+              branch_embed = {
+                  "title": truncate(f"New branch in {repo}", 256),
+                  "color": 0x2ECC71,
+                  "fields": [
+                      {"name": "Author", "value": format_author(actor, server_url), "inline": True},
+                      {"name": "Branch", "value": safe_md_link(ref_name, branch_url), "inline": True},
+                      {"name": "Based On", "value": truncate(based_on, 1024), "inline": True},
+                  ],
+                  "timestamp": timestamp,
+                  "footer": FOOTER,
+              }
+              if len(branch_url) <= 2048:
+                  branch_embed["url"] = branch_url
+              send_embed(branch_embed)
+              raise SystemExit(0)
+
+          commits = ev.get("commits") or []
+          commit_count = len(commits)
+          title = f"{commit_count} new commits in {repo}" if commit_count > 1 else f"New commit in {repo}"
+
+          commit_message = git("log", "-1", "--pretty=%B", current_sha).stdout.strip() or "(no commit message)"
+          short_sha = git("rev-parse", "--short", current_sha).stdout.strip() or current_sha[:7]
+          commit_url = f"{server_url}/{repo}/commit/{current_sha}"
+          head_commit = ev.get("head_commit") or {}
+          author_login = (head_commit.get("author") or {}).get("username") or actor
+
+          has_before = bool(before_sha) and before_sha != ZERO_SHA and git("cat-file", "-e", f"{before_sha}^{{commit}}").returncode == 0
+          has_parent = git("cat-file", "-e", f"{current_sha}^^{{commit}}").returncode == 0
+
+          files_changed = 0
+          lines_added = 0
+          lines_removed = 0
+          file_lines: list[str] = []
+          numstat_proc = None
+
+          if has_before:
+              numstat_proc = git("diff", "--numstat", before_sha, current_sha)
+          elif has_parent:
+              numstat_proc = git("diff", "--numstat", f"{current_sha}^", current_sha)
+          else:
+              numstat_proc = git("diff-tree", "--root", "--no-commit-id", "--numstat", "-r", current_sha)
+
+          diff_ok = numstat_proc is not None and numstat_proc.returncode == 0
+          if diff_ok:
+              for line in numstat_proc.stdout.splitlines():
+                  parts = line.split("\t", 2)
+                  if len(parts) != 3:
+                      continue
+                  add_s, del_s, fname = parts
+                  files_changed += 1
+                  if add_s.isdigit():
+                      lines_added += int(add_s)
+                  if del_s.isdigit():
+                      lines_removed += int(del_s)
+                  if len(file_lines) < max_files:
+                      file_lines.append(f"- {safe_inline_code(fname, 120)}")
+              if files_changed > max_files:
+                  file_lines.append(f"- ... and {files_changed - max_files} more file(s)")
+
+          # Truncate on whole-line boundaries so inline code spans remain balanced.
+          selected_lines: list[str] = []
+          running_len = 0
+          truncated_files = False
+          for fline in file_lines:
+              extra = len(fline) + (1 if selected_lines else 0)
+              if running_len + extra > 980:
+                  truncated_files = True
+                  break
+              selected_lines.append(fline)
+              running_len += extra
+          if truncated_files:
+              selected_lines.append("... (truncated)")
+
+          if selected_lines:
+              file_list_text = "\n".join(selected_lines)
+          elif diff_ok:
+              file_list_text = "_No changed files._"
+          else:
+              file_list_text = "_No file stats available._"
+
+          send_embed({
+              "title": truncate(title, 256),
+              "url": commit_url,
+              "description": truncate(commit_message, 3000),
+              "color": 0x58B9FF,
+              "fields": [
+                  {"name": "Author", "value": format_author(author_login, server_url), "inline": True},
+                  {"name": "Branch", "value": safe_md_link(ref_name, branch_url), "inline": True},
+                  {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
+                  {"name": "Files Changed", "value": f"{files_changed} file(s)", "inline": True},
+                  {"name": "Lines Added", "value": f"```diff\n+{lines_added}\n```", "inline": True},
+                  {"name": "Lines Removed", "value": f"```diff\n-{lines_removed}\n```", "inline": True},
+                  {"name": "Changed Files", "value": file_list_text, "inline": False},
+              ],
+              "timestamp": timestamp,
+              "footer": FOOTER,
+          })
+          PY
+
+  notify-issue-pr:
+    name: Notify Discord Issue/PR
+    if: ${{ github.event_name == 'issues' || github.event_name == 'pull_request_target' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Intentionally no actions/checkout under pull_request_target.
+      - name: Send Discord Embed
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_REPO_ACTIVITY_CHANNEL_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+          channel_id = os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+          webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+
+          use_bot = bool(token and channel_id)
+          if use_bot and not re.fullmatch(r"[0-9]+", channel_id):
+              print("::warning::DISCORD_REPO_ACTIVITY_CHANNEL_ID is not a numeric snowflake; falling back or skipping.")
+              use_bot = False
+
+          if webhook_url and not webhook_url.startswith("https://"):
+              print("::warning::DISCORD_WEBHOOK_URL must use https://; ignoring.")
+              webhook_url = ""
+
+          if not use_bot and not webhook_url:
+              print("No Discord bot token/channel or webhook URL configured; skipping.")
+              raise SystemExit(0)
+
+          secrets_to_redact = [s for s in (token, channel_id, webhook_url) if s]
+          if webhook_url:
+              for part in urllib.parse.urlparse(webhook_url).path.split("/"):
+                  if len(part) >= 12:
+                      secrets_to_redact.append(part)
+
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as fh:
+              ev = json.load(fh)
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+
+
+          def truncate(text: str, limit: int = 300) -> str:
+              text = (text or "").strip()
+              if len(text) > limit:
+                  return text[: limit - 3].rstrip() + "..."
+              return text
+
+
+          def safe_inline_code(text: str, limit: int = 120) -> str:
+              cleaned = truncate(text.replace("`", "'").replace("\n", " ").replace("\r", " "), limit)
+              return f"`{cleaned}`"
+
+
+          def redact(text: str) -> str:
+              for secret in secrets_to_redact:
+                  text = text.replace(secret, "[REDACTED]")
+              return text
+
+
+          embed = None
+
+          if event_name == "issues":
+              action = ev.get("action", "updated")
+              issue = ev.get("issue") or {}
+              colors = {"opened": 0x2ECC71, "closed": 0x8E44AD, "reopened": 0xE67E22}
+              labels = [lbl.get("name", "") for lbl in (issue.get("labels") or []) if lbl.get("name")]
+              fields = [
+                  {"name": "Action", "value": action, "inline": True},
+                  {"name": "Author", "value": safe_inline_code((issue.get("user") or {}).get("login", "unknown"), 80), "inline": True},
+              ]
+              if labels:
+                  fields.append({"name": "Labels", "value": truncate(", ".join(labels), 1024), "inline": True})
+              embed = {
+                  "title": truncate(f"[Issue #{issue.get('number')}] {issue.get('title') or ''}", 256),
+                  "description": truncate(issue.get("body"), 350) or "_No description provided._",
+                  "color": colors.get(action, 0x3498DB),
+                  "fields": fields,
+                  "footer": {"text": repo},
+              }
+              if issue.get("html_url"):
+                  embed["url"] = issue["html_url"]
+
+          elif event_name == "pull_request_target":
+              action = ev.get("action", "updated")
+              pr = ev.get("pull_request") or {}
+              if action == "closed" and pr.get("merged"):
+                  action_label = "merged"
+                  color = 0x9B59B6
+              else:
+                  action_label = action
+                  color = {"opened": 0x2ECC71, "closed": 0xE74C3C, "reopened": 0xE67E22}.get(action, 0x3498DB)
+              head_ref = (pr.get("head") or {}).get("ref", "?")
+              base_ref = (pr.get("base") or {}).get("ref", "?")
+              embed = {
+                  "title": truncate(f"[PR #{pr.get('number')}] {pr.get('title') or ''}", 256),
+                  "description": truncate(pr.get("body"), 350) or "_No description provided._",
+                  "color": color,
+                  "fields": [
+                      {"name": "Action", "value": action_label, "inline": True},
+                      {"name": "Author", "value": safe_inline_code((pr.get("user") or {}).get("login", "unknown"), 80), "inline": True},
+                      {"name": "Branch", "value": f"{safe_inline_code(head_ref, 200)} -> {safe_inline_code(base_ref, 200)}", "inline": True},
+                  ],
+                  "footer": {"text": repo},
+              }
+              if pr.get("html_url"):
+                  embed["url"] = pr["html_url"]
+
+          if not embed:
+              print(f"Unhandled event: {event_name}")
+              raise SystemExit(0)
+
+          if use_bot:
+              url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
+              headers = {
+                  "Authorization": f"Bot {token}",
+                  "Content-Type": "application/json; charset=utf-8",
+                  "User-Agent": "discord.lua-Repo-Activity/1.0",
+              }
+          else:
+              url = webhook_url
+              headers = {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "User-Agent": "discord.lua-Repo-Activity/1.0",
+              }
+
+          payload = {
+              "embeds": [embed],
+              "allowed_mentions": {"parse": []},
+          }
+          req = urllib.request.Request(
+              url=url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers=headers,
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print(f"Posted {event_name} embed: HTTP {resp.status}")
+          except urllib.error.HTTPError as exc:
+              body = exc.read().decode("utf-8", errors="replace")[:500]
+              print(f"::warning::Discord API returned HTTP {exc.code}: {redact(body)}")
+          except Exception as exc:
+              print(f"::warning::Failed to send Discord notification: {redact(str(exc))}")
+          PY

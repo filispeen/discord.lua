@@ -1,0 +1,312 @@
+name: Cleanup Stale Merged Branches
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      max_age_days:
+        description: 'Delete merged branches older than this many days'
+        type: string
+        required: false
+        default: '7'
+      dry_run:
+        description: 'List expired merged branches without deleting them'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cleanup-stale-branches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Prune Stale Merged Branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Delete stale merged branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'master' }}
+          MAX_AGE_DAYS: ${{ inputs.max_age_days || '7' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json
+          import math
+          import os
+          import subprocess
+          import urllib.parse
+
+
+          def gh_api(endpoint: str, *, method: str = "GET", paginate: bool = False) -> subprocess.CompletedProcess[str]:
+              cmd = ["gh", "api"]
+              if method != "GET":
+                  cmd.extend(["-X", method])
+              if paginate:
+                  cmd.extend(["--paginate", "--slurp"])
+              cmd.append(endpoint)
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+
+          def run_git(*args: str) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+          def parse_timestamp(raw: str) -> datetime:
+              return datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+          def md_escape(value: str) -> str:
+              return (
+                  value.replace("\\", "\\\\")
+                  .replace("|", "\\|")
+                  .replace("`", "'")
+                  .replace("\r", " ")
+                  .replace("\n", " ")
+                  .strip()
+              )
+
+
+          def flatten_pages(raw_json: str) -> list:
+              data = json.loads(raw_json) if raw_json.strip() else []
+              if data and isinstance(data[0], list):
+                  items = []
+                  for page in data:
+                      items.extend(page)
+                  return items
+              return data
+
+
+          def find_merge_timestamp(branch_sha: str, target_ref: str) -> datetime:
+              # Use --topo-order so clock skew does not pick the wrong first-parent commit.
+              log = run_git("log", "--topo-order", "--first-parent", "--format=%H %cI", f"{branch_sha}..{target_ref}")
+              if log.returncode == 0:
+                  lines = [ln.strip() for ln in log.stdout.splitlines() if ln.strip()]
+                  if lines:
+                      last_sha, last_date = lines[-1].split(" ", 1)
+                      if run_git("merge-base", "--is-ancestor", branch_sha, last_sha).returncode == 0:
+                          return parse_timestamp(last_date)
+              cdate = run_git("show", "-s", "--format=%cI", branch_sha).stdout.strip()
+              return parse_timestamp(cdate)
+
+
+          def has_no_mergeable_diff(base_ref: str, branch_ref: str) -> bool:
+              # Conservative check: require identical trees so unmerged changes are never dropped.
+              mb = run_git("merge-base", base_ref, branch_ref)
+              if mb.returncode != 0 or not mb.stdout.strip():
+                  return False
+              diff = run_git("diff", "--quiet", base_ref, branch_ref)
+              return diff.returncode == 0
+
+
+          def main() -> int:
+              repo = os.environ["REPO"]
+              owner = repo.split("/", 1)[0]
+              default_branch = os.environ.get("DEFAULT_BRANCH", "master").strip() or "master"
+              dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+
+              try:
+                  max_age_days = float(os.environ.get("MAX_AGE_DAYS", "7"))
+              except ValueError:
+                  print(f"::error::Invalid max_age_days: {os.environ.get('MAX_AGE_DAYS')!r}")
+                  return 1
+              if not math.isfinite(max_age_days) or max_age_days <= 0 or max_age_days > 3650:
+                  print(f"::error::max_age_days must be a finite number in (0, 3650], got {max_age_days}")
+                  return 1
+
+              now = datetime.now(timezone.utc)
+              cutoff = now - timedelta(days=max_age_days)
+
+              fetch_proc = run_git("fetch", "--no-tags", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
+              if fetch_proc.returncode != 0:
+                  print(f"::error::git fetch failed: {fetch_proc.stderr.strip()}")
+                  return 1
+
+              branches_proc = gh_api(f"repos/{repo}/branches?per_page=100", paginate=True)
+              if branches_proc.returncode != 0:
+                  print(f"::error::Failed to list branches: {branches_proc.stderr.strip()}")
+                  return 1
+              branch_objs = flatten_pages(branches_proc.stdout)
+
+              protected_branches = {"master", "main", default_branch}
+              all_branches: list[str] = []
+              for b in branch_objs:
+                  name = b.get("name", "")
+                  if not name:
+                      continue
+                  all_branches.append(name)
+                  if b.get("protected"):
+                      protected_branches.add(name)
+
+              open_prs_proc = gh_api(f"repos/{repo}/pulls?state=open&per_page=100", paginate=True)
+              if open_prs_proc.returncode != 0:
+                  print(f"::error::Failed to list open PRs: {open_prs_proc.stderr.strip()}")
+                  return 1
+              open_pr_protected: set[str] = set()
+              for pr in flatten_pages(open_prs_proc.stdout):
+                  base_ref = (pr.get("base") or {}).get("ref", "")
+                  if base_ref:
+                      open_pr_protected.add(base_ref)
+                  head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name", "")
+                  head_ref = (pr.get("head") or {}).get("ref", "")
+                  if head_ref and head_repo.lower() == repo.lower():
+                      open_pr_protected.add(head_ref)
+
+              local_shas: dict[str, str] = {}
+              refs_out = run_git("for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin/").stdout.splitlines()
+              for line in refs_out:
+                  if not line.strip():
+                      continue
+                  ref, sha = line.split(" ", 1)
+                  name = ref.removeprefix("refs/remotes/origin/")
+                  if name != "HEAD":
+                      local_shas[name] = sha
+
+              deleted: list[tuple[str, str, str, str]] = []
+              kept: list[tuple[str, str]] = []
+              failed: list[tuple[str, str]] = []
+
+              target_ref = f"refs/remotes/origin/{default_branch}"
+              target_sha = local_shas.get(default_branch)
+              if not target_sha:
+                  print(f"::error::Default branch '{default_branch}' not found in origin refs.")
+                  return 1
+
+              for branch in sorted(all_branches):
+                  if branch in protected_branches:
+                      kept.append((branch, "Protected branch"))
+                      continue
+                  if branch in open_pr_protected:
+                      kept.append((branch, "Referenced by open pull request"))
+                      continue
+                  branch_sha = local_shas.get(branch)
+                  if not branch_sha:
+                      kept.append((branch, "Missing local ref"))
+                      continue
+                  if branch_sha == target_sha:
+                      kept.append((branch, f"Same commit as `{default_branch}`"))
+                      continue
+
+                  merged_into = ""
+                  merged_at = None
+                  merge_method = ""
+                  pr_api_error = ""
+
+                  if run_git("merge-base", "--is-ancestor", branch_sha, target_sha).returncode == 0:
+                      merged_into = default_branch
+                      merged_at = find_merge_timestamp(branch_sha, target_ref)
+                      merge_method = "git merge"
+
+                  pr_head = urllib.parse.quote(f"{owner}:{branch}", safe="")
+                  closed_prs_proc = gh_api(f"repos/{repo}/pulls?state=closed&head={pr_head}&per_page=100", paginate=True)
+                  if closed_prs_proc.returncode != 0:
+                      pr_api_error = closed_prs_proc.stderr.strip() or "GitHub API error"
+                      print(f"::warning::Failed to query closed PRs for '{branch}': {pr_api_error}")
+                  else:
+                      for pr in flatten_pages(closed_prs_proc.stdout):
+                          pr_merged_raw = pr.get("merged_at")
+                          base_ref_name = (pr.get("base") or {}).get("ref")
+                          if not pr_merged_raw or not base_ref_name or base_ref_name == branch:
+                              continue
+                          if base_ref_name not in local_shas:
+                              continue
+                          if not has_no_mergeable_diff(f"refs/remotes/origin/{base_ref_name}", f"refs/remotes/origin/{branch}"):
+                              continue
+                          pr_merged_at = parse_timestamp(pr_merged_raw)
+                          # Keep the newest merge timestamp so reused branch names are never deleted prematurely.
+                          if merged_at is None or pr_merged_at > merged_at:
+                              merged_into = base_ref_name
+                              merged_at = pr_merged_at
+                              merge_method = f"PR #{pr['number']}"
+
+                  if pr_api_error and not (merged_into and merged_at):
+                      kept.append((branch, f"Skipped (closed PR lookup failed: {md_escape(pr_api_error)})"))
+                      continue
+
+                  if merged_into and merged_at and merged_at < cutoff:
+                      age_days = (now - merged_at).total_seconds() / 86400.0
+                      if dry_run:
+                          print(f"[DRY RUN] Would delete '{branch}' (merged into '{merged_into}' {age_days:.1f}d ago via {merge_method})")
+                          deleted.append((branch, merged_into, f"{age_days:.1f}d", merge_method))
+                      else:
+                          ref_enc = urllib.parse.quote(branch, safe="/")
+                          check_proc = gh_api(f"repos/{repo}/git/ref/heads/{ref_enc}")
+                          if check_proc.returncode != 0:
+                              err_msg = check_proc.stderr.strip() or "Ref lookup failed"
+                              print(f"::warning::Skipping '{branch}': {err_msg}")
+                              kept.append((branch, "Ref changed or already deleted"))
+                              continue
+                          remote_sha = ((json.loads(check_proc.stdout) or {}).get("object") or {}).get("sha", "")
+                          if remote_sha != branch_sha:
+                              print(f"Skipping '{branch}': remote SHA moved ({remote_sha[:7]} != {branch_sha[:7]}).")
+                              kept.append((branch, "Updated since scan started"))
+                              continue
+                          print(f"Deleting stale merged branch '{branch}' (merged into '{merged_into}' {age_days:.1f}d ago via {merge_method})")
+                          del_proc = gh_api(f"repos/{repo}/git/refs/heads/{ref_enc}", method="DELETE")
+                          if del_proc.returncode == 0:
+                              deleted.append((branch, merged_into, f"{age_days:.1f}d", merge_method))
+                          else:
+                              err_msg = del_proc.stderr.strip() or "Unknown error"
+                              print(f"::error::Failed to delete branch '{branch}': {err_msg}")
+                              failed.append((branch, err_msg))
+                  elif merged_into and merged_at:
+                      age_days = (now - merged_at).total_seconds() / 86400.0
+                      remaining = max(0.0, max_age_days - age_days)
+                      kept.append((branch, f"Merged into `{merged_into}` {age_days:.1f}d ago ({remaining:.1f}d remaining)"))
+                  else:
+                      ahead_out = run_git("rev-list", "--count", f"{target_sha}..{branch_sha}").stdout.strip()
+                      cnt = int(ahead_out) if ahead_out.isdigit() else 0
+                      unit = "commit" if cnt == 1 else "commits"
+                      reason = f"Unmerged ({cnt} {unit} ahead of `{default_branch}`)" if cnt > 0 else "Has unmerged changes"
+                      kept.append((branch, reason))
+
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  mode_badge = " _(Dry Run)_" if dry_run else ""
+                  action_col = "Would Delete" if dry_run else "Deleted"
+                  lines = [
+                      f"## Cleanup Stale Merged Branches{mode_badge}",
+                      "",
+                      f"**Max age:** `{max_age_days:g}d` · **Cutoff:** `{cutoff.strftime('%Y-%m-%d %H:%M UTC')}`",
+                      "",
+                      f"| Checked | {action_col} | Kept | Failed |",
+                      "| :---: | :---: | :---: | :---: |",
+                      f"| {len(all_branches)} | {len(deleted)} | {len(kept)} | {len(failed)} |",
+                  ]
+                  if deleted:
+                      lines.extend(["", f"### {action_col} Branches ({len(deleted)})", "", "| Branch | Merged Into | Age | Method |", "| :--- | :--- | ---: | :--- |"])
+                      for bname, target_name, age_str, method in deleted:
+                          lines.append(f"| `{md_escape(bname)}` | `{md_escape(target_name)}` | {age_str} | {md_escape(method)} |")
+                  if kept:
+                      lines.extend(["", f"### Kept Branches ({len(kept)})", "", "| Branch | Reason |", "| :--- | :--- |"])
+                      for bname, reason in kept:
+                          lines.append(f"| `{md_escape(bname)}` | {md_escape(reason)} |")
+                  if failed:
+                      lines.extend(["", f"### Failed Deletions ({len(failed)})", "", "| Branch | Error |", "| :--- | :--- |"])
+                      for bname, err_msg in failed:
+                          lines.append(f"| `{md_escape(bname)}` | `{md_escape(err_msg)}` |")
+                  lines.append("")
+                  with open(summary_path, "a", encoding="utf-8") as fh:
+                      fh.write("\n".join(lines) + "\n")
+
+              return 1 if failed else 0
+
+
+          raise SystemExit(main())
+          PY
