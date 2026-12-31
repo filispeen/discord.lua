@@ -44,4 +44,30 @@ describe("MessageStore", function()
         assert.is_nil(store:get("channel1", "message1"))
         assert.is_not_nil(store:get("channel1", "message2"))
     end)
+
+    it("overwrites without premature eviction and bounds across channels", function()
+        local store = MessageStore.new(2)
+        local m1 = { channel_id = "c1", id = "m1", content = "old" }
+        local m1_new = { channel_id = "c1", id = "m1", content = "new" }
+        local m2 = { channel_id = "c2", id = "m2", content = "two" }
+        local m3 = { channel_id = "c3", id = "m3", content = "three" }
+
+        store:put(m1)
+        store:put(m2)
+        store:put(m1_new)
+        assert.equals("new", store:get("c1", "m1").content)
+        assert.equals(m2, store:get("c2", "m2"))
+
+        store:put(m3)
+        assert.is_nil(store:get("c1", "m1"))
+        assert.is_nil(store.by_channel["c1"])
+        assert.equals(m2, store:get("c2", "m2"))
+        assert.equals(m3, store:get("c3", "m3"))
+
+        store:remove("c2", "m2")
+        assert.is_nil(store.by_channel["c2"])
+        store:put(m1)
+        assert.equals(m1, store:get("c1", "m1"))
+        assert.equals(m3, store:get("c3", "m3"))
+    end)
 end)
