@@ -456,7 +456,10 @@ class MockDiscordServer:
         if method == "GET" and path == "/api/v10/users/@me":
             return 200, "OK", _json_dumps_bytes(make_bot_user()), {}
 
-        if method == "GET" and path == "/api/v10/applications/@me":
+        if method == "GET" and path in (
+            "/api/v10/applications/@me",
+            "/api/v10/oauth2/applications/@me",
+        ):
             return 200, "OK", _json_dumps_bytes(make_application()), {}
 
         if method == "POST" and path.startswith("/api/v10/channels/") and path.endswith("/messages"):
@@ -474,6 +477,7 @@ class MockDiscordServer:
                     }
                 )
                 rl_headers = {
+                    "Via": "1.1 mock-discord",
                     "Retry-After": "0.05",
                     "X-RateLimit-Limit": "1",
                     "X-RateLimit-Remaining": "0",
@@ -495,6 +499,7 @@ class MockDiscordServer:
                     pass
             msg_body = _json_dumps_bytes(make_rest_message_response(channel_id, self._rest_seq, content))
             ok_headers = {
+                "Via": "1.1 mock-discord",
                 "X-RateLimit-Limit": "10000",
                 "X-RateLimit-Remaining": "9999",
                 "X-RateLimit-Reset": f"{time.time() + 0.01:.3f}",

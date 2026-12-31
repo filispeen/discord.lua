@@ -43,6 +43,7 @@ CPU_BENCHMARK_TABLE: tuple[tuple[str, float, str], ...] = (
     ("epyc 9v74", 142.0, "AMD EPYC 9V74"),
     ("epyc 9754", 142.0, "AMD EPYC 9754"),
     ("epyc 9654", 142.0, "AMD EPYC 9654"),
+    ("xeon(r) platinum 8573c", 138.0, "Intel Xeon Platinum 8573C"),
     ("cobalt 100", 112.0, "Microsoft Cobalt 100"),
     ("neoverse-n2", 112.0, "ARM Neoverse-N2"),
     ("epyc 7763", 100.0, "AMD EPYC 7763"),

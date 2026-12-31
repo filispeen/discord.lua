@@ -72,6 +72,13 @@ def make_application() -> dict[str, Any]:
         "bot_require_code_grant": False,
         "verify_key": "0" * 64,
         "flags": 0,
+        "owner": make_user("100000000000000000", "BenchOwner", bot=False),
+        "team": None,
+        "guild_id": None,
+        "rpc_origins": [],
+        "tags": [],
+        "terms_of_service_url": None,
+        "privacy_policy_url": None,
     }
 
 
