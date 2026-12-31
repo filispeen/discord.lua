@@ -1,0 +1,369 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      execution_mode:
+        description: 'Execution mode: sync (same VM) or parallel (separate matrix VMs + CPU normalization)'
+        required: true
+        type: choice
+        options:
+          - sync
+          - parallel
+        default: 'sync'
+      targets:
+        description: 'Targets: all, or comma-separated python,js,lua'
+        required: true
+        type: string
+        default: 'all'
+      suites:
+        description: 'Comma-separated suites: startup,gateway,micro,live'
+        required: true
+        type: string
+        default: 'startup,gateway,micro'
+      include_live:
+        description: 'Include live Discord API suite (uses DISCORD_BOT_TOKEN secret)'
+        required: false
+        type: boolean
+        default: false
+      cache_mode:
+        description: 'Message cache mode'
+        required: true
+        type: choice
+        options:
+          - aligned
+          - default
+        default: 'aligned'
+      startup_runs:
+        description: 'Number of cold-start iterations per target'
+        required: true
+        type: string
+        default: '5'
+      guilds:
+        description: 'Number of mock guilds (GUILD_CREATE)'
+        required: true
+        type: string
+        default: '5'
+      members_per_guild:
+        description: 'Number of mock members per guild'
+        required: true
+        type: string
+        default: '200'
+      messages:
+        description: 'Number of MESSAGE_CREATE events in burst test'
+        required: true
+        type: string
+        default: '5000'
+      micro_scale:
+        description: 'Iteration multiplier for microbenchmarks'
+        required: true
+        type: string
+        default: '1.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark_sync:
+    name: Run benchmarks (sync)
+    if: inputs.execution_mode == 'sync'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'benchmarks/python/requirements.txt'
+
+      - name: Set up Node.js
+        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'js')
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Luvit & pinned dependencies
+        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'lua')
+        uses: ./.github/actions/setup-luvit
+        with:
+          install-deps: 'true'
+
+      - name: Install discord.py
+        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'python')
+        run: |
+          set -euo pipefail
+          python3 -m venv benchmarks/python/.venv
+          benchmarks/python/.venv/bin/pip install --upgrade pip
+          benchmarks/python/.venv/bin/pip install -r benchmarks/python/requirements.txt
+
+      - name: Install discord.js
+        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'js')
+        run: |
+          set -euo pipefail
+          npm --prefix benchmarks/js install --no-audit --no-fund
+
+      - name: Run benchmarks
+        id: bench
+        env:
+          INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_SUITES: ${{ inputs.suites }}
+          INPUT_INCLUDE_LIVE: ${{ inputs.include_live }}
+          INPUT_CACHE_MODE: ${{ inputs.cache_mode }}
+          INPUT_STARTUP_RUNS: ${{ inputs.startup_runs }}
+          INPUT_GUILDS: ${{ inputs.guilds }}
+          INPUT_MEMBERS_PER_GUILD: ${{ inputs.members_per_guild }}
+          INPUT_MESSAGES: ${{ inputs.messages }}
+          INPUT_MICRO_SCALE: ${{ inputs.micro_scale }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p benchmarks/results
+          args=(
+            --mode sync
+            --targets "$INPUT_TARGETS"
+            --suites "$INPUT_SUITES"
+            --cache-mode "$INPUT_CACHE_MODE"
+            --startup-runs "$INPUT_STARTUP_RUNS"
+            --guilds "$INPUT_GUILDS"
+            --members-per-guild "$INPUT_MEMBERS_PER_GUILD"
+            --messages "$INPUT_MESSAGES"
+            --micro-scale "$INPUT_MICRO_SCALE"
+          )
+          if [[ "$INPUT_INCLUDE_LIVE" == "true" ]]; then
+            args+=(--include-live)
+          fi
+          python3 benchmarks/run.py "${args[@]}" 2>&1 | tee benchmarks/results/run.log
+
+      - name: Publish summary
+        if: always()
+        env:
+          BENCH_OUTCOME: ${{ steps.bench.outcome }}
+          BENCH_REF: ${{ github.ref_name }}
+          BENCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          short_sha="${BENCH_SHA:0:7}"
+          if [[ "$BENCH_OUTCOME" == "success" ]]; then
+            status_line="✅ **Status:** \`${BENCH_OUTCOME}\` · **Mode:** \`sync\` · **Ref:** \`${BENCH_REF}\` · **Commit:** \`${short_sha}\`"
+          else
+            status_line="❌ **Status:** \`${BENCH_OUTCOME}\` · **Mode:** \`sync\` · **Ref:** \`${BENCH_REF}\` · **Commit:** \`${short_sha}\`"
+          fi
+          {
+            echo "$status_line"
+            echo ""
+            if [ -f benchmarks/results/latest.md ]; then
+              cat benchmarks/results/latest.md
+            else
+              echo "> ⚠️ Benchmark report (\`benchmarks/results/latest.md\`) was not generated."
+            fi
+            if [ ! -f benchmarks/results/latest.md ] || [[ "$BENCH_OUTCOME" != "success" ]]; then
+              if [ -f benchmarks/results/run.log ]; then
+                echo ""
+                echo "<details><summary>Execution log (last 80 lines)</summary>"
+                echo ""
+                echo '```text'
+                tail -n 80 benchmarks/results/run.log
+                echo '```'
+                echo "</details>"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-results-sync-${{ github.run_number }}
+          path: benchmarks/results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  plan_parallel:
+    name: Plan matrix targets
+    if: inputs.execution_mode == 'parallel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets_json: ${{ steps.plan.outputs.targets_json }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve target matrix
+        id: plan
+        env:
+          INPUT_TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          targets_json="$(python3 -c '
+          import json, os, sys
+          sys.path.insert(0, "benchmarks")
+          from run import expand_targets
+          print(json.dumps(expand_targets(os.environ["INPUT_TARGETS"])))
+          ')"
+          echo "targets_json=${targets_json}" >> "$GITHUB_OUTPUT"
+          echo "Matrix targets: ${targets_json}"
+
+  benchmark_parallel:
+    name: Benchmark (${{ matrix.target }})
+    needs: plan_parallel
+    if: inputs.execution_mode == 'parallel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.plan_parallel.outputs.targets_json) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'benchmarks/python/requirements.txt'
+
+      - name: Set up Node.js
+        if: matrix.target == 'js'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Luvit & pinned dependencies
+        if: matrix.target == 'lua'
+        uses: ./.github/actions/setup-luvit
+        with:
+          install-deps: 'true'
+
+      - name: Install discord.py
+        if: matrix.target == 'python'
+        run: |
+          set -euo pipefail
+          python3 -m venv benchmarks/python/.venv
+          benchmarks/python/.venv/bin/pip install --upgrade pip
+          benchmarks/python/.venv/bin/pip install -r benchmarks/python/requirements.txt
+
+      - name: Install discord.js
+        if: matrix.target == 'js'
+        run: |
+          set -euo pipefail
+          npm --prefix benchmarks/js install --no-audit --no-fund
+
+      - name: Run target benchmark
+        id: bench
+        env:
+          TARGET: ${{ matrix.target }}
+          INPUT_SUITES: ${{ inputs.suites }}
+          INPUT_INCLUDE_LIVE: ${{ inputs.include_live }}
+          INPUT_CACHE_MODE: ${{ inputs.cache_mode }}
+          INPUT_STARTUP_RUNS: ${{ inputs.startup_runs }}
+          INPUT_GUILDS: ${{ inputs.guilds }}
+          INPUT_MEMBERS_PER_GUILD: ${{ inputs.members_per_guild }}
+          INPUT_MESSAGES: ${{ inputs.messages }}
+          INPUT_MICRO_SCALE: ${{ inputs.micro_scale }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          out_dir="benchmarks/results/${TARGET}"
+          mkdir -p "$out_dir"
+          args=(
+            --mode parallel
+            --targets "$TARGET"
+            --suites "$INPUT_SUITES"
+            --cache-mode "$INPUT_CACHE_MODE"
+            --startup-runs "$INPUT_STARTUP_RUNS"
+            --guilds "$INPUT_GUILDS"
+            --members-per-guild "$INPUT_MEMBERS_PER_GUILD"
+            --messages "$INPUT_MESSAGES"
+            --micro-scale "$INPUT_MICRO_SCALE"
+            --output-dir "$out_dir"
+          )
+          if [[ "$INPUT_INCLUDE_LIVE" == "true" ]]; then
+            args+=(--include-live)
+          fi
+          python3 benchmarks/run.py "${args[@]}" 2>&1 | tee "${out_dir}/run.log"
+
+      - name: Upload partial result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-partial-${{ matrix.target }}-${{ github.run_number }}
+          path: benchmarks/results/${{ matrix.target }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  summarize_parallel:
+    name: Merge & normalize results
+    needs: [plan_parallel, benchmark_parallel]
+    if: always() && inputs.execution_mode == 'parallel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Download partial results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: benchmark-partial-*-${{ github.run_number }}
+          path: benchmarks/partial-results
+          merge-multiple: false
+
+      - name: Merge reports and publish summary
+        env:
+          MATRIX_RESULT: ${{ needs.benchmark_parallel.result }}
+          BENCH_REF: ${{ github.ref_name }}
+          BENCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          short_sha="${BENCH_SHA:0:7}"
+          mkdir -p benchmarks/results
+          merge_ok=true
+          if ! python3 benchmarks/run.py --merge benchmarks/partial-results --output-dir benchmarks/results 2>&1 | tee benchmarks/results/merge.log; then
+            merge_ok=false
+          fi
+          if [[ "$MATRIX_RESULT" == "success" && "$merge_ok" == "true" ]]; then
+            status_line="✅ **Status:** \`success\` · **Mode:** \`parallel\` · **Ref:** \`${BENCH_REF}\` · **Commit:** \`${short_sha}\`"
+          else
+            status_line="⚠️ **Status:** \`${MATRIX_RESULT}\` (merge_ok=\`${merge_ok}\`) · **Mode:** \`parallel\` · **Ref:** \`${BENCH_REF}\` · **Commit:** \`${short_sha}\`"
+          fi
+          {
+            echo "$status_line"
+            echo ""
+            if [ -f benchmarks/results/latest.md ]; then
+              cat benchmarks/results/latest.md
+            else
+              echo "> ⚠️ Combined benchmark report (\`benchmarks/results/latest.md\`) was not generated."
+            fi
+            if [[ "$MATRIX_RESULT" != "success" || "$merge_ok" != "true" ]]; then
+              while IFS= read -r -d '' log_file; do
+                echo ""
+                echo "<details><summary>Log: ${log_file} (last 60 lines)</summary>"
+                echo ""
+                echo '```text'
+                tail -n 60 "$log_file"
+                echo '```'
+                echo "</details>"
+              done < <(find benchmarks/partial-results -name 'run.log' -print0 | sort -z)
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined benchmark results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-results-parallel-${{ github.run_number }}
+          path: benchmarks/results/
+          if-no-files-found: warn
+          retention-days: 30

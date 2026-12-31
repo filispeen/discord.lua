@@ -33,8 +33,15 @@ examples/*debug*.lua
 !README.md
 !docs/
 !docs/**/*.md
+!benchmarks/README.md
+!benchmarks/**/*.md
 !.github/PULL_REQUEST_TEMPLATE.md
 site/
+
+# Benchmark local artifacts
+benchmarks/js/node_modules/
+benchmarks/python/.venv/
+benchmarks/results/
 
 # Hidden files and directories (keep repository configuration)
 .*
