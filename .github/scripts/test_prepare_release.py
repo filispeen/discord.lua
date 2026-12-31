@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import os
 import stat
 import sys
@@ -274,26 +276,32 @@ class TestPrepareRelease(unittest.TestCase):
             package_lua.write_text('return { version = "REPLACE_ME" }\n', encoding="utf-8")
             out_dir = root / "out"
 
-            rc = prepare_release.main(
-                [
-                    "--tag", "v1.8.0-rc.1",
-                    "--bundle-dir", str(bundle_dir),
-                    "--package-lua", str(package_lua),
-                    "--bundle-sha-out", str(root / "bundle.sha256"),
-                    "--out-dir", str(out_dir),
-                    "--tag-message-file", "",
-                    "--github-output", "",
-                ]
-            )
-            self.assertEqual(rc, 0)
+            ok_buf = io.StringIO()
+            with contextlib.redirect_stdout(ok_buf):
+                rc = prepare_release.main(
+                    [
+                        "--tag", "v1.8.0-rc.1",
+                        "--bundle-dir", str(bundle_dir),
+                        "--package-lua", str(package_lua),
+                        "--bundle-sha-out", str(root / "bundle.sha256"),
+                        "--out-dir", str(out_dir),
+                        "--tag-message-file", "",
+                        "--github-output", "",
+                    ]
+                )
+            self.assertEqual(rc, 0, msg=ok_buf.getvalue())
+            self.assertIn("Prepared release v1.8.0-rc.1", ok_buf.getvalue())
             self.assertIn('version = "REPLACE_ME"', package_lua.read_text(encoding="utf-8"))
             body = (out_dir / "release-body.md").read_text(encoding="utf-8")
             self.assertNotIn("lit install", body)
             discord_notes = (out_dir / "discord-changelog.md").read_text(encoding="utf-8")
             self.assertIn("Release v1.8.0-rc.1 is now available.", discord_notes)
 
-            bad_rc = prepare_release.main(["--tag", "invalid-tag"])
+            err_buf = io.StringIO()
+            with contextlib.redirect_stdout(err_buf):
+                bad_rc = prepare_release.main(["--tag", "invalid-tag"])
             self.assertEqual(bad_rc, 1)
+            self.assertIn("::error::Invalid release tag", err_buf.getvalue())
 
 
 if __name__ == "__main__":
