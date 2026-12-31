@@ -73,24 +73,32 @@ local function makeCloser(socket)
   return closer
 end
 
+local READ_HIGH_WATER = 16
+local EOF_SENTINEL = {}
+
 local function makeRead(socket, closer)
   local paused = true
 
   local queue = {}
+  local err_queue = {}
   local tindex = 0
   local dindex = 0
-  local unpack = rawget(table, "unpack") or unpack
 
-  local function dispatch(data)
+  local function dispatch(chunk, err)
     if tindex > dindex then
       local thread = queue[dindex]
       queue[dindex] = nil
       dindex = dindex + 1
-      assertResume(thread, unpack(data))
+      assertResume(thread, chunk, err)
     else
-      queue[dindex] = data
+      if chunk == nil then
+        queue[dindex] = EOF_SENTINEL
+        err_queue[dindex] = err
+      else
+        queue[dindex] = chunk
+      end
       dindex = dindex + 1
-      if not paused then
+      if chunk ~= nil and not paused and (dindex - tindex) >= READ_HIGH_WATER then
         paused = true
         assert(socket:read_stop())
       end
@@ -100,7 +108,7 @@ local function makeRead(socket, closer)
   closer.onClose = function()
     if not closer.read then
       closer.read = true
-      return dispatch {nil, closer.errored}
+      return dispatch(nil, closer.errored)
     end
   end
 
@@ -112,18 +120,24 @@ local function makeRead(socket, closer)
     if not chunk then
       if closer.read then return end
       closer.read = true
-      dispatch {}
+      dispatch(nil, nil)
       return closer.check()
     end
-    return dispatch {chunk}
+    return dispatch(chunk, nil)
   end
 
   local function read()
     if dindex > tindex then
-      local data = queue[tindex]
+      local item = queue[tindex]
       queue[tindex] = nil
+      if item == EOF_SENTINEL then
+        local err = err_queue[tindex]
+        err_queue[tindex] = nil
+        tindex = tindex + 1
+        return nil, err
+      end
       tindex = tindex + 1
-      return unpack(data)
+      return item
     end
     if paused then
       paused = false

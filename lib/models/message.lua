@@ -90,38 +90,115 @@
 local class = require("../core/class")
 local Reaction = require("./reaction")
 local Poll = require("./poll").Poll
+local MessageFlags = require("./flags").MessageFlags
 
--- Message class
+local byte = string.byte
+local floor = math.floor
+
+-- Howard Hinnant's days_from_civil algorithm (proleptic Gregorian calendar).
+local function days_from_civil(y, m, d)
+    if m <= 2 then
+        y = y - 1
+    end
+    local era = floor(y / 400)
+    local yoe = y - era * 400
+    local mp = m > 2 and (m - 3) or (m + 9)
+    local doy = floor((153 * mp + 2) / 5) + d - 1
+    local doe = yoe * 365 + floor(yoe / 4) - floor(yoe / 100) + doy
+    return era * 146097 + doe - 719468
+end
+
+local function read_digit(s, i)
+    local b = byte(s, i)
+    if not b or b < 48 or b > 57 then
+        return nil
+    end
+    return b - 48
+end
+
+local function read_2(s, i)
+    local d1 = read_digit(s, i)
+    local d2 = read_digit(s, i + 1)
+    if not d1 or not d2 then
+        return nil
+    end
+    return d1 * 10 + d2
+end
+
+local function read_4(s, i)
+    local h = read_2(s, i)
+    local l = read_2(s, i + 2)
+    if not h or not l then
+        return nil
+    end
+    return h * 100 + l
+end
+
+-- Pure-integer ISO-8601 parser avoiding regex and libc mktime/timezone locks.
 local function parse_iso8601(ts)
     if ts == nil then
         return nil
     end
-    if type(ts) == "number" then
+    local ttype = type(ts)
+    if ttype == "number" then
         return ts
     end
-    if type(ts) ~= "string" then
+    if ttype ~= "string" then
         return nil
     end
-    local year, month, day, hour, min, sec, rest = ts:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)(.*)$")
-    if not year then
+    local len = #ts
+    if len < 19 then
         return tonumber(ts)
     end
-    local local_t = os.time({
-        year = tonumber(year),
-        month = tonumber(month),
-        day = tonumber(day),
-        hour = tonumber(hour),
-        min = tonumber(min),
-        sec = tonumber(sec),
-    })
-    local utc_now = os.date("!*t", local_t)
-    local utc_offset = os.difftime(local_t, os.time(utc_now))
-    local tz_offset = 0
-    local sign, tz_h, tz_m = rest:match("([+-])(%d%d):?(%d%d)$")
-    if sign then
-        tz_offset = (tonumber(tz_h) * 3600 + tonumber(tz_m) * 60) * (sign == "-" and -1 or 1)
+    local sep_dt = byte(ts, 11)
+    if byte(ts, 5) ~= 45 or byte(ts, 8) ~= 45
+        or (sep_dt ~= 84 and sep_dt ~= 32)
+        or byte(ts, 14) ~= 58 or byte(ts, 17) ~= 58 then
+        return tonumber(ts)
     end
-    return local_t + utc_offset - tz_offset
+    local year = read_4(ts, 1)
+    local month = read_2(ts, 6)
+    local day = read_2(ts, 9)
+    local hour = read_2(ts, 12)
+    local min = read_2(ts, 15)
+    local sec = read_2(ts, 18)
+    if not year or not month or not day or not hour or not min or not sec then
+        return tonumber(ts)
+    end
+    if month < 1 or month > 12 or day < 1 or day > 31
+        or hour > 23 or min > 59 or sec > 60 then
+        return nil
+    end
+
+    local pos = 20
+    if pos <= len and byte(ts, pos) == 46 then -- '.' fractional seconds (ignored for integer epoch parity)
+        pos = pos + 1
+        while pos <= len do
+            local b = byte(ts, pos)
+            if not b or b < 48 or b > 57 then
+                break
+            end
+            pos = pos + 1
+        end
+    end
+
+    local tz_offset = 0
+    if pos <= len then
+        local tz_b = byte(ts, pos)
+        if tz_b == 43 or tz_b == 45 then -- '+' or '-'
+            local tz_h = read_2(ts, pos + 1)
+            local mpos = pos + 3
+            if byte(ts, mpos) == 58 then -- optional ':'
+                mpos = mpos + 1
+            end
+            local tz_m = read_2(ts, mpos)
+            if tz_h and tz_m then
+                tz_offset = (tz_h * 3600 + tz_m * 60) * (tz_b == 45 and -1 or 1)
+            end
+        end
+    end
+
+    return days_from_civil(year, month, day) * 86400 + hour * 3600 + min * 60 + sec - tz_offset
 end
 
 local Message = class("Message")
@@ -139,9 +216,15 @@ local function apply_references(self, data, full)
         self.referenced_message = data.referenced_message and Message.new(data.referenced_message, self.http) or nil
     end
     if full or data.message_snapshots ~= nil then
-        self.message_snapshots = {}
-        for index, value in ipairs(data.message_snapshots or {}) do
-            self.message_snapshots[index] = snapshot(value, self.http)
+        local raw_snapshots = data.message_snapshots
+        if raw_snapshots and #raw_snapshots > 0 then
+            local snaps = {}
+            for index = 1, #raw_snapshots do
+                snaps[index] = snapshot(raw_snapshots[index], self.http)
+            end
+            self.message_snapshots = snaps
+        else
+            self.message_snapshots = {}
         end
     end
     if full or data.components ~= nil then self.components = data.components or {} end
@@ -150,47 +233,58 @@ local function apply_references(self, data, full)
 end
 
 function Message.new(data, http)
-    local self = {}
-    setmetatable(self, {
-        __index = Message
-    })
-
-    self.id = data.id
-    self.author = data.author
-    self.content = data.content or ""
-    self.channel_id = data.channel_id
-    self.guild_id = data.guild_id
-    self.mention_everyone = data.mention_everyone or false
-    self.tts = data.tts or false
-    self.mention_roles = data.mention_roles or {}
-    self.mention_channels = data.mention_channels or {}
-    self.mentions = data.mentions or {}
-    self.attachments = data.attachments or {}
-    self.embeds = data.embeds or {}
-    self.reactions = {}
-    for _, reaction_data in ipairs(data.reactions or {}) do
-        table.insert(self.reactions, Reaction.new(reaction_data))
+    local flags = data.flags or 0
+    local reactions = {}
+    local raw_reactions = data.reactions
+    if raw_reactions and #raw_reactions > 0 then
+        for i = 1, #raw_reactions do
+            reactions[i] = Reaction.new(raw_reactions[i])
+        end
     end
+
+    local raw_snapshots = data.message_snapshots
+    local snapshots = {}
+    if raw_snapshots and #raw_snapshots > 0 then
+        for i = 1, #raw_snapshots do
+            snapshots[i] = snapshot(raw_snapshots[i], http)
+        end
+    end
+
+    local self = setmetatable({
+        id = data.id,
+        author = data.author,
+        content = data.content or "",
+        channel_id = data.channel_id,
+        guild_id = data.guild_id,
+        mention_everyone = data.mention_everyone or false,
+        tts = data.tts or false,
+        mention_roles = data.mention_roles or {},
+        mention_channels = data.mention_channels or {},
+        mentions = data.mentions or {},
+        attachments = data.attachments or {},
+        embeds = data.embeds or {},
+        reactions = reactions,
+        webhook_id = data.webhook_id or nil,
+        type = data.type or "DEFAULT",
+        flags = flags,
+        flag_set = MessageFlags.new(flags),
+        timestamp = parse_iso8601(data.timestamp),
+        edited_timestamp = parse_iso8601(data.edited_timestamp),
+        pinned = data.pinned or false,
+        mention = data.mention or false,
+        role_mentions = data.role_mentions or {},
+        http = http,
+        message_reference = data.message_reference,
+        referenced_message = data.referenced_message and Message.new(data.referenced_message, http) or nil,
+        message_snapshots = snapshots,
+        components = data.components or {},
+        stickers = data.stickers or {},
+        sticker_items = data.sticker_items or {},
+    }, Message)
 
     if data.poll then
         self.poll = Poll.from_dict(data.poll, self)
     end
-    self.webhook_id = data.webhook_id or nil
-    self.type = data.type or "DEFAULT"
-    self.flags = data.flags or 0
-    self.flag_set = require("./flags").MessageFlags.new(self.flags)
-
-    -- Timestamps
-    self.timestamp = parse_iso8601(data.timestamp)
-    self.edited_timestamp = parse_iso8601(data.edited_timestamp)
-
-    -- Other fields
-    self.pinned = data.pinned or false
-    self.mention = data.mention or false
-    self.role_mentions = data.role_mentions or {}
-
-    self.http = http
-    apply_references(self, data, true)
 
     return self
 end
@@ -217,15 +311,17 @@ function Message:_copy()
     return setmetatable(copy, getmetatable(self))
 end
 
+local UPDATE_FIELDS = {
+    "id", "author", "content", "channel_id", "guild_id", "mention_everyone",
+    "tts", "mention_roles", "mention_channels", "mentions", "attachments",
+    "embeds", "webhook_id", "type", "flags", "timestamp", "edited_timestamp", "pinned",
+    "mention", "role_mentions", "components", "stickers", "sticker_items", "message_reference",
+}
+
 function Message:_update(data)
     data = data or {}
-    local fields = {
-        "id", "author", "content", "channel_id", "guild_id", "mention_everyone",
-        "tts", "mention_roles", "mention_channels", "mentions", "attachments",
-        "embeds", "webhook_id", "type", "flags", "timestamp", "edited_timestamp", "pinned",
-        "mention", "role_mentions", "components", "stickers", "sticker_items", "message_reference",
-    }
-    for _, field in ipairs(fields) do
+    for i = 1, #UPDATE_FIELDS do
+        local field = UPDATE_FIELDS[i]
         if data[field] ~= nil then
             if field == "timestamp" or field == "edited_timestamp" then
                 self[field] = parse_iso8601(data[field])
@@ -235,13 +331,15 @@ function Message:_update(data)
         end
     end
     if data.flags ~= nil then
-        self.flag_set = require("./flags").MessageFlags.new(self.flags)
+        self.flag_set = MessageFlags.new(self.flags)
     end
     if data.reactions ~= nil then
-        self.reactions = {}
-        for _, reaction_data in ipairs(data.reactions) do
-            table.insert(self.reactions, Reaction.new(reaction_data))
+        local reactions = {}
+        local raw_reactions = data.reactions
+        for i = 1, #raw_reactions do
+            reactions[i] = Reaction.new(raw_reactions[i])
         end
+        self.reactions = reactions
     end
     if data.poll ~= nil then
         self.poll = Poll.from_dict(data.poll, self)

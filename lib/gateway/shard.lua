@@ -66,7 +66,7 @@ Shard._state = {
 
 -- Create a new Shard
 function Shard.new(client, shard_id, total_shards, gateway_url)
-    local self = {
+    local self = setmetatable({
         client = client,
         shard_id = shard_id,
         total_shards = total_shards,
@@ -75,8 +75,8 @@ function Shard.new(client, shard_id, total_shards, gateway_url)
         _state = {},
         _closing = false,
         _gateway_url = gateway_url,
-    }
-    setmetatable(self, { __index = Shard })
+        _on_dispatch_raw = nil,
+    }, Shard)
     self:reset_state()
     return self
 end
@@ -163,9 +163,7 @@ function Shard:connect()
     -- argument, so the actual payload is the second argument here.
     ws:on("message", function(_, msg)
         if self.ws ~= ws then return end
-        local ok, parsed = pcall(function()
-            return json.decode(msg)
-        end)
+        local ok, parsed = pcall(json.decode, msg)
         if not ok or type(parsed) ~= "table" then
             return
         end
@@ -472,6 +470,10 @@ function Shard:dispatch(event)
             self._state.reconnect_attempt = 0
         end
 
+        -- Synchronous internal forwarding for ShardManager before user listeners.
+        if self._on_dispatch_raw then
+            self._on_dispatch_raw(event)
+        end
         -- Forward every dispatch event, including READY, to general listeners
         -- keyed by event name so Bot/Client can route MESSAGE_CREATE, etc.
         self:emit("event", event)
@@ -482,6 +484,9 @@ function Shard:dispatch(event)
     end
 
     -- Unknown opcode, forward for visibility without special handling
+    if self._on_dispatch_raw then
+        self._on_dispatch_raw(event)
+    end
     self:emit("event", event)
 end
 
@@ -512,24 +517,62 @@ function Shard:clear_heartbeat()
     end
 end
 
+local function copy_array(src)
+    local dst = {}
+    for i = 1, #src do
+        dst[i] = src[i]
+    end
+    return dst
+end
+
+local function append_listener(listeners, event, callback)
+    local existing = listeners[event]
+    if not existing then
+        listeners[event] = { callback }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = callback
+        listeners[event] = next_list
+    end
+end
+
 -- Emit event to listeners
 function Shard:emit(event, ...)
-    if self.listeners[event] then
-        local listeners = {}
-        for i, callback in ipairs(self.listeners[event]) do listeners[i] = callback end
-        local args = { n = select("#", ...), ... }
-        for _, callback in ipairs(listeners) do
-            event_dispatch.run(callback, args, function(err)
-                local error_listeners = self.listeners.error
-                if event ~= "error" and error_listeners and #error_listeners > 0 then
-                    for _, handler in ipairs(error_listeners) do
-                        local handled, handler_err = pcall(handler, errors.GatewayError.create("Listener failed for " .. tostring(event) .. ": " .. tostring(err)))
-                        if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
-                    end
-                elseif io and io.stderr then
-                    io.stderr:write(debug.traceback(tostring(err), 2), "\n")
-                end
-            end)
+    local listeners = self.listeners[event]
+    if not listeners then
+        return self
+    end
+    local n = select("#", ...)
+    local a1, a2
+    local args
+    if n == 1 then
+        a1 = ...
+    elseif n == 2 then
+        a1, a2 = ...
+    elseif n > 2 then
+        args = { n = n, ... }
+    end
+    local report = function(err)
+        local error_listeners = self.listeners.error
+        if event ~= "error" and error_listeners and #error_listeners > 0 then
+            for i = 1, #error_listeners do
+                local handled, handler_err = pcall(error_listeners[i], errors.GatewayError.create("Listener failed for " .. tostring(event) .. ": " .. tostring(err)))
+                if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
+            end
+        elseif io and io.stderr then
+            io.stderr:write(debug.traceback(tostring(err), 2), "\n")
+        end
+    end
+    for i = 1, #listeners do
+        local callback = listeners[i]
+        if n == 0 then
+            event_dispatch.run0(callback, report)
+        elseif n == 1 then
+            event_dispatch.run1(callback, a1, report)
+        elseif n == 2 then
+            event_dispatch.run2(callback, a1, a2, report)
+        else
+            event_dispatch.run(callback, args, report)
         end
     end
     return self
@@ -537,35 +580,25 @@ end
 
 -- On ready event
 function Shard:on_ready(callback)
-    if not self.listeners.ready then
-        self.listeners.ready = {}
-    end
-    table.insert(self.listeners.ready, callback)
+    append_listener(self.listeners, "ready", callback)
     return self
 end
 
 -- On event
 function Shard:on_event(event, callback)
-    if not self.listeners[event] then
-        self.listeners[event] = {}
-    end
-    table.insert(self.listeners[event], callback)
+    append_listener(self.listeners, event, callback)
     return self
 end
 
 -- On disconnect
 function Shard:on_disconnect(callback)
-    if not self.listeners.disconnect then self.listeners.disconnect = {} end
-    table.insert(self.listeners.disconnect, callback)
+    append_listener(self.listeners, "disconnect", callback)
     return self
 end
 
 -- On error
 function Shard:on_error(callback)
-    if not self.listeners.error then
-        self.listeners.error = {}
-    end
-    table.insert(self.listeners.error, callback)
+    append_listener(self.listeners, "error", callback)
     return self
 end
 

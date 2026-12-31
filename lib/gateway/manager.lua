@@ -73,15 +73,14 @@ ShardManager._state = {
 
 -- Create a new ShardManager
 function ShardManager.new(client, max_concurrency)
-    local self = {
+    return setmetatable({
         client = client,
         max_concurrency = max_concurrency or 1,
         _explicit_max_concurrency = max_concurrency ~= nil,
         _shards = {},
         listeners = {},
-    }
-    setmetatable(self, { __index = ShardManager })
-    return self
+        _sync_dispatch = {},
+    }, ShardManager)
 end
 
 -- Start all shards with auto-sharding support
@@ -112,9 +111,9 @@ function ShardManager:start()
     for i = 1, shards do
         local shard_id = i - 1
         local shard = Shard.new(self.client, shard_id, shards, gateway_info.url)
-        shard:on_event("event", function(payload)
+        shard._on_dispatch_raw = function(payload)
             self:_forward_dispatch(payload)
-        end)
+        end
         shard:on_error(function(err)
             for _, entry in ipairs(self.listeners.shard_error or {}) do
                 if entry.shard_id == nil or entry.shard_id == shard_id then
@@ -330,43 +329,86 @@ function ShardManager:change_presence(status, activity, shard_id)
     return true
 end
 
+local function copy_array(src)
+    local dst = {}
+    for i = 1, #src do
+        dst[i] = src[i]
+    end
+    return dst
+end
+
+-- Internal: subscribe a synchronous dispatch handler (used by Client built-in
+-- cache/model handlers so we don't spawn redundant internal coroutines).
+function ShardManager:_on_dispatch_sync(name, callback)
+    if not self._sync_dispatch then
+        self._sync_dispatch = {}
+    end
+    local existing = self._sync_dispatch[name]
+    if not existing then
+        self._sync_dispatch[name] = { callback }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = callback
+        self._sync_dispatch[name] = next_list
+    end
+    return self
+end
+
 -- Subscribe to a named gateway dispatch event (e.g. "MESSAGE_CREATE").
 -- Fires with the event's d payload, mirroring Shard:emit(event.t, event.d).
 function ShardManager:on_dispatch(name, callback)
     if not self.listeners.dispatch then
         self.listeners.dispatch = {}
     end
-    if not self.listeners.dispatch[name] then
-        self.listeners.dispatch[name] = {}
+    local existing = self.listeners.dispatch[name]
+    if not existing then
+        self.listeners.dispatch[name] = { callback }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = callback
+        self.listeners.dispatch[name] = next_list
     end
-    table.insert(self.listeners.dispatch[name], callback)
     return self
 end
 
+local function report_dispatch_error(self, event_name, err)
+    local handlers = self.listeners.error or self.listeners.event_error
+    if handlers and #handlers > 0 then
+        for i = 1, #handlers do
+            local handled, handler_err = pcall(handlers[i], event_name, err)
+            if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
+        end
+    elseif io and io.stderr then
+        io.stderr:write(debug.traceback(tostring(err), 2), "\n")
+    end
+end
+
 -- Internal: routes a raw gateway payload (op/d/s/t) from any shard to
--- listeners registered via on_dispatch, keyed by payload.t.
+-- internal sync handlers and listeners registered via on_dispatch.
 function ShardManager:_forward_dispatch(payload)
     if not payload or not payload.t then
         return
     end
-    local subs = self.listeners.dispatch and self.listeners.dispatch[payload.t]
+    local event_name = payload.t
+    local data = payload.d
+    local sync_subs = self._sync_dispatch and self._sync_dispatch[event_name]
+    if sync_subs then
+        for i = 1, #sync_subs do
+            local ok, err = pcall(sync_subs[i], data)
+            if not ok then
+                report_dispatch_error(self, event_name, err)
+            end
+        end
+    end
+    local subs = self.listeners.dispatch and self.listeners.dispatch[event_name]
     if not subs then
         return
     end
-    local callbacks = {}
-    for i, cb in ipairs(subs) do callbacks[i] = cb end
-    for _, cb in ipairs(callbacks) do
-        event_dispatch.run(cb, { n = 1, payload.d }, function(err)
-            local handlers = self.listeners.error or self.listeners.event_error
-            if handlers and #handlers > 0 then
-                for _, handler in ipairs(handlers) do
-                    local handled, handler_err = pcall(handler, payload.t, err)
-                    if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
-                end
-            elseif io and io.stderr then
-                io.stderr:write(debug.traceback(tostring(err), 2), "\n")
-            end
-        end)
+    local report = function(err)
+        report_dispatch_error(self, event_name, err)
+    end
+    for i = 1, #subs do
+        event_dispatch.run1(subs[i], data, report)
     end
 end
 

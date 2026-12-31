@@ -1,5 +1,6 @@
 -- lib/core/emitter.lua
--- An event emitter for discord.lua
+-- An event emitter for discord.lua with copy-on-write listener arrays so
+-- emit() never allocates a snapshot table on the hot path.
 --
 -- Public Contract:
 --   emitter:on(event, fn) -> self
@@ -33,17 +34,28 @@
 
 local M = {}
 
+local function copy_array(src)
+    local dst = {}
+    for i = 1, #src do
+        dst[i] = src[i]
+    end
+    return dst
+end
+
 -- Subscribe to an event
 function M:on(event, fn)
     if type(fn) ~= "function" then
         error("Expected function as callback, got " .. type(fn))
     end
 
-    if not self._listeners[event] then
-        self._listeners[event] = {}
+    local existing = self._listeners[event]
+    if not existing then
+        self._listeners[event] = { fn }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = fn
+        self._listeners[event] = next_list
     end
-
-    table.insert(self._listeners[event], fn)
     return self
 end
 
@@ -65,19 +77,13 @@ end
 
 -- Emit an event to all subscribers
 function M:emit(event, ...)
-    if not self._listeners[event] then
+    local callbacks = self._listeners[event]
+    if not callbacks then
         return self
     end
 
-    -- Make a copy of callbacks to avoid modification during iteration
-    local callbacks = {}
-    for _, cb in ipairs(self._listeners[event]) do
-        table.insert(callbacks, cb)
-    end
-
-    -- Call each callback
-    for _, cb in ipairs(callbacks) do
-        cb(self, ...)
+    for i = 1, #callbacks do
+        callbacks[i](self, ...)
     end
 
     return self
@@ -85,18 +91,23 @@ end
 
 -- Unsubscribe from an event
 function M:off(event, fn)
-    if not self._listeners[event] then
+    local existing = self._listeners[event]
+    if not existing then
         return self
     end
 
     if not fn then
-        -- Remove all listeners for this event
         self._listeners[event] = nil
     else
-        -- Remove specific listener
-        for i, cb in ipairs(self._listeners[event]) do
-            if cb == fn then
-                table.remove(self._listeners[event], i)
+        for i = 1, #existing do
+            if existing[i] == fn then
+                if #existing == 1 then
+                    self._listeners[event] = nil
+                else
+                    local next_list = copy_array(existing)
+                    table.remove(next_list, i)
+                    self._listeners[event] = next_list
+                end
                 break
             end
         end

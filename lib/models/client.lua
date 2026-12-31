@@ -432,27 +432,38 @@ end
 -- Create and start gateway
 function Client:start_gateway()
     local gateway_manager = require("../gateway/manager")
+    local Message = require("./message")
+    local User = require("./user")
+    local Guild = require("./guild")
 
-    self.gateway = gateway_manager.new(self)
+    local gw = gateway_manager.new(self)
+    self.gateway = gw
 
-    self.gateway:on_shard_ready(nil, function(shard_id, shard)
+    local function bind_dispatch(name, fn)
+        if gw._on_dispatch_sync then
+            gw:_on_dispatch_sync(name, fn)
+        else
+            gw:on_dispatch(name, fn)
+        end
+    end
+
+    gw:on_shard_ready(nil, function(shard_id, shard)
         self:dispatch_shard_ready(shard_id, shard)
         self:emit("shard_ready", shard_id, shard)
     end)
 
-    self.gateway:on_shard_error(nil, function(shard_id, shard, error)
+    gw:on_shard_error(nil, function(shard_id, shard, error)
         self:dispatch_shard_error(shard_id, shard, error)
         self:emit("shard_error", shard_id, shard, error)
     end)
 
-    self.gateway:on_shard_disconnect(nil, function(shard_id, shard, event)
+    gw:on_shard_disconnect(nil, function(shard_id, shard, event)
         self:dispatch_shard_disconnect(shard_id, shard, event)
         self:emit("shard_disconnect", shard_id, shard, event)
     end)
 
-    self.gateway:on_ready(function(ready_payload)
+    gw:on_ready(function(ready_payload)
         if ready_payload and ready_payload.user then
-            local User = require("./user")
             self.user = User.new(ready_payload.user)
         end
         if ready_payload and ready_payload.application and ready_payload.application.id then
@@ -461,14 +472,13 @@ function Client:start_gateway()
         self:emit("ready")
     end)
 
-    self.gateway:on_dispatch("MESSAGE_CREATE", function(data)
-        local Message = require("./message")
+    bind_dispatch("MESSAGE_CREATE", function(data)
         local message = Message.new(data, self.http)
         self.messages:put(message)
         self:emit("message_create", message)
     end)
 
-    self.gateway:on_dispatch("MESSAGE_UPDATE", function(data)
+    bind_dispatch("MESSAGE_UPDATE", function(data)
         local message = data and self.messages:get(data.channel_id, data.id)
         if message then
             local old_message = message:_copy()
@@ -476,7 +486,6 @@ function Client:start_gateway()
             self:emit("message_update", old_message, message)
             return
         end
-        local Message = require("./message")
         local new_message = Message.new(data, self.http)
         self.messages:put(new_message)
         self:emit("message_update", nil, new_message)
@@ -616,9 +625,8 @@ function Client:start_gateway()
         self:emit("voice_server_update", data)
     end)
 
-    self.gateway:on_dispatch("GUILD_CREATE", function(data)
+    bind_dispatch("GUILD_CREATE", function(data)
         if data and data.id then
-            local Guild = require("./guild")
             self.guilds[data.id] = Guild.new(data, self.http, self)
             self.channels:put_many(data.channels, data.id)
             if data.voice_states then
@@ -646,9 +654,8 @@ function Client:start_gateway()
         self:emit("guild_create", data)
     end)
 
-    self.gateway:on_dispatch("GUILD_UPDATE", function(data)
+    bind_dispatch("GUILD_UPDATE", function(data)
         if data and data.id then
-            local Guild = require("./guild")
             self.guilds[data.id] = Guild.new(data, self.http, self)
         end
         self:emit("guild_update", data)
@@ -995,7 +1002,6 @@ function Client:start_gateway()
     end)
 
     self.gateway:on_dispatch("USER_UPDATE", function(data)
-        local User = require("./user")
         local old_user = self.user
         local user = User.new(data)
         self.user = user
@@ -1028,12 +1034,41 @@ function Client:stop_gateway()
     return self
 end
 
+local function copy_array(src)
+    local dst = {}
+    for i = 1, #src do
+        dst[i] = src[i]
+    end
+    return dst
+end
+
+-- Internal: synchronous event hook used by Bot:connect() to avoid spawning
+-- an extra intermediate coroutine before user listeners.
+function Client:_on_sync(event, callback)
+    if not self._sync_events then
+        self._sync_events = {}
+    end
+    local existing = self._sync_events[event]
+    if not existing then
+        self._sync_events[event] = { callback }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = callback
+        self._sync_events[event] = next_list
+    end
+    return self
+end
+
 -- Event methods
 function Client:on(event, callback)
-    if not self.events[event] then
-        self.events[event] = {}
+    local existing = self.events[event]
+    if not existing then
+        self.events[event] = { callback }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = callback
+        self.events[event] = next_list
     end
-    table.insert(self.events[event], callback)
     return self
 end
 
@@ -1047,23 +1082,54 @@ function Client:once(event, callback)
     return self
 end
 
+local function report_client_error(self, event, err)
+    local error_callbacks = self.events.error
+    if event ~= "error" and error_callbacks and #error_callbacks > 0 then
+        for i = 1, #error_callbacks do
+            local handled, handler_err = pcall(error_callbacks[i], event, err)
+            if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
+        end
+    elseif io and io.stderr then
+        io.stderr:write(debug.traceback(tostring(err), 2), "\n")
+    end
+end
+
 function Client:emit(event, ...)
-    if self.events[event] then
-        local callbacks = {}
-        for i, callback in ipairs(self.events[event]) do callbacks[i] = callback end
-        local args = { n = select("#", ...), ... }
-        for _, callback in ipairs(callbacks) do
-            event_dispatch.run(callback, args, function(err)
-                local error_callbacks = self.events.error
-                if event ~= "error" and error_callbacks and #error_callbacks > 0 then
-                    for _, handler in ipairs(error_callbacks) do
-                        local handled, handler_err = pcall(handler, event, err)
-                        if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
-                    end
-                elseif io and io.stderr then
-                    io.stderr:write(debug.traceback(tostring(err), 2), "\n")
-                end
-            end)
+    local sync_callbacks = self._sync_events and self._sync_events[event]
+    if sync_callbacks then
+        for i = 1, #sync_callbacks do
+            local ok, err = pcall(sync_callbacks[i], ...)
+            if not ok then
+                report_client_error(self, event, err)
+            end
+        end
+    end
+    local callbacks = self.events[event]
+    if not callbacks then
+        return self
+    end
+    local n = select("#", ...)
+    local a1, a2, args
+    if n == 1 then
+        a1 = ...
+    elseif n == 2 then
+        a1, a2 = ...
+    elseif n > 2 then
+        args = { n = n, ... }
+    end
+    local report = function(err)
+        report_client_error(self, event, err)
+    end
+    for i = 1, #callbacks do
+        local callback = callbacks[i]
+        if n == 0 then
+            event_dispatch.run0(callback, report)
+        elseif n == 1 then
+            event_dispatch.run1(callback, a1, report)
+        elseif n == 2 then
+            event_dispatch.run2(callback, a1, a2, report)
+        else
+            event_dispatch.run(callback, args, report)
         end
     end
     return self
@@ -1077,10 +1143,17 @@ function Client:dispatch(event, ...)
 end
 
 function Client:off(event, callback)
-    if self.events[event] then
-        for i, cb in ipairs(self.events[event]) do
-            if cb == callback then
-                table.remove(self.events[event], i)
+    local existing = self.events[event]
+    if existing then
+        for i = 1, #existing do
+            if existing[i] == callback then
+                if #existing == 1 then
+                    self.events[event] = nil
+                else
+                    local next_list = copy_array(existing)
+                    table.remove(next_list, i)
+                    self.events[event] = next_list
+                end
                 break
             end
         end
