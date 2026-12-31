@@ -1,0 +1,40 @@
+name: Setup Native Bundle
+description: Restore, build if needed, and optionally cache the minimal FFmpeg/Opus/libsodium/libdave native voice bundle.
+
+inputs:
+  save-cache:
+    description: Whether to save the built native bundle to GitHub Actions cache immediately after building
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Restore native bundle cache
+      id: native-bundle-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          lib/bundle/linux-x64/bin
+          lib/bundle/linux-x64/lib
+          lib/bundle/windows-x64/bin
+          lib/bundle/windows-x64/dll
+        key: native-bundle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-minimal-ffmpeg.sh') }}
+
+    - name: Build native bundle
+      if: steps.native-bundle-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash scripts/build-minimal-ffmpeg.sh
+
+    - name: Save native bundle cache
+      if: inputs.save-cache == 'true' && steps.native-bundle-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          lib/bundle/linux-x64/bin
+          lib/bundle/linux-x64/lib
+          lib/bundle/windows-x64/bin
+          lib/bundle/windows-x64/dll
+        key: native-bundle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-minimal-ffmpeg.sh') }}

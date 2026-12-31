@@ -1,0 +1,78 @@
+name: Setup Luvit & Lit
+description: Install and cache lit, luvi, and luvit into ~/.local/luvit, and optionally install pinned dependencies from package.lua.
+
+inputs:
+  install-deps:
+    description: Whether to restore/install pinned luvit dependencies from package.lua
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Cache lit/luvi/luvit binaries
+      id: luvit-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.local/luvit
+        key: luvit-bin-${{ runner.os }}-${{ runner.arch }}-v1
+
+    - name: Install lit/luvi/luvit
+      if: steps.luvit-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        tmpdir="$(mktemp -d "${RUNNER_TEMP}/lit-install.XXXXXX")"
+        trap 'rm -rf "$tmpdir"' EXIT
+        cd "$tmpdir"
+
+        for attempt in 1 2 3; do
+          if curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/luvit/lit/raw/master/get-lit.sh -o get-lit.sh && sh get-lit.sh; then
+            break
+          fi
+          if [[ "$attempt" -eq 3 ]]; then
+            echo "::error::Failed to install lit/luvi/luvit after 3 attempts."
+            exit 1
+          fi
+          echo "::warning::Attempt ${attempt}/3 to install lit/luvi/luvit failed. Retrying..."
+          find "$tmpdir" -mindepth 1 -delete
+          sleep $((attempt * 2))
+        done
+
+        mkdir -p "$HOME/.local/luvit"
+        install -m 755 lit luvi luvit "$HOME/.local/luvit/"
+
+    - name: Add ~/.local/luvit to PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "$HOME/.local/luvit" >> "$GITHUB_PATH"
+
+    - name: Cache luvit dependencies
+      if: inputs.install-deps == 'true'
+      id: library-cache
+      uses: actions/cache@v6
+      with:
+        path: deps
+        key: lit-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lua') }}
+        restore-keys: |
+          lit-deps-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Install pinned luvit dependencies
+      if: inputs.install-deps == 'true' && steps.library-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.local/luvit:$PATH"
+        for attempt in 1 2 3; do
+          rm -rf deps
+          if lit up && lit install; then
+            exit 0
+          fi
+          if [[ "$attempt" -eq 3 ]]; then
+            echo "::error::Failed to install luvit dependencies after 3 attempts."
+            exit 1
+          fi
+          echo "::warning::Attempt ${attempt}/3 to install luvit dependencies failed. Retrying..."
+          sleep $((attempt * 2))
+        done
