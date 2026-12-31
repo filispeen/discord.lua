@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import logging
 import os
 import platform
 import sys
 import urllib.parse
+import urllib.request
 
 import discord
+import discord.gateway
 import discord.http
+import yarl
 from discord.ext import commands
 
 from common import (
@@ -22,6 +26,12 @@ from common import (
     ns_to_ms,
     read_memory_mb,
 )
+
+
+def _fetch_ws_url(http_base: str) -> str:
+    with urllib.request.urlopen(f"{http_base}/gateway", timeout=10.0) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return str(data["url"])
 
 
 async def run() -> None:
@@ -39,7 +49,10 @@ async def run() -> None:
     cache_mode = os.environ.get("BENCH_CACHE_MODE", "aligned").strip().lower()
     message_cache_limit = get_env_int("BENCH_MESSAGE_CACHE", 1000)
 
+    ws_url = await asyncio.to_thread(_fetch_ws_url, http_base)
+    ws_yarl = yarl.URL(ws_url)
     discord.http.Route.BASE = http_base
+    discord.gateway.DiscordWebSocket.DEFAULT_GATEWAY = ws_yarl
 
     intents = discord.Intents(
         guilds=True,
@@ -57,6 +70,8 @@ async def run() -> None:
         bot_kwargs["max_messages"] = message_cache_limit
 
     bot = commands.Bot(**bot_kwargs)  # type: ignore[arg-type]
+    if hasattr(bot, "_gateway"):
+        bot._gateway = ws_yarl
 
     ready_done = asyncio.Event()
     burst_done = asyncio.Event()
