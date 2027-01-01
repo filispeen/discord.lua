@@ -82,9 +82,19 @@ function VoiceStateStore:remove_guild(guild_id)
         return
     end
     local prefix = tostring(guild_id) .. ":"
+    local prefix_len = #prefix
+    local to_remove = nil
     for cache_key in pairs(self.cache.entries) do
-        if cache_key:sub(1, #prefix) == prefix then
-            self.cache.remove(cache_key)
+        if cache_key:sub(1, prefix_len) == prefix then
+            if not to_remove then
+                to_remove = {}
+            end
+            to_remove[#to_remove + 1] = cache_key
+        end
+    end
+    if to_remove then
+        for i = 1, #to_remove do
+            self.cache.remove(to_remove[i])
         end
     end
 end

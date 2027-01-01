@@ -233,7 +233,19 @@ function Bot:_remove_listener(event_name, callback)
     if list then
         for i = #list, 1, -1 do
             if list[i] == callback then
-                table.remove(list, i)
+                if #list == 1 then
+                    self.listeners[event_name] = nil
+                else
+                    local next_list = {}
+                    local n = 0
+                    for j = 1, #list do
+                        if j ~= i then
+                            n = n + 1
+                            next_list[n] = list[j]
+                        end
+                    end
+                    self.listeners[event_name] = next_list
+                end
                 break
             end
         end
@@ -509,11 +521,23 @@ function Bot:get_application_context(interaction, cls)
     return slash.new(interaction, self, cls)
 end
 
-function Bot:on(event, callback)
-    if not self.listeners[event] then
-        self.listeners[event] = {}
+local function copy_array(src)
+    local dst = {}
+    for i = 1, #src do
+        dst[i] = src[i]
     end
-    table.insert(self.listeners[event], callback)
+    return dst
+end
+
+function Bot:on(event, callback)
+    local existing = self.listeners[event]
+    if not existing then
+        self.listeners[event] = { callback }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = callback
+        self.listeners[event] = next_list
+    end
     local owner = self:_current_owner()
     if owner then
         table.insert(self._listener_owners, {
@@ -531,23 +555,45 @@ function Bot:on_message(callback)
     return self:on("message_create", callback)
 end
 
+local function report_bot_event_error(self, event, err)
+    local error_handlers = self.listeners.event_error or self.listeners.error
+    if event ~= "error" and event ~= "event_error" and error_handlers and #error_handlers > 0 then
+        for i = 1, #error_handlers do
+            local handled, handler_err = pcall(error_handlers[i], event, err)
+            if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
+        end
+    elseif io and io.stderr then
+        io.stderr:write(debug.traceback(tostring(err), 2), "\n")
+    end
+end
+
 function Bot:emit(event, ...)
-    if self.listeners[event] then
-        local callbacks = {}
-        for i, callback in ipairs(self.listeners[event]) do callbacks[i] = callback end
-        local args = { n = select("#", ...), ... }
-        for _, callback in ipairs(callbacks) do
-            event_dispatch.run(callback, args, function(err)
-                local error_handlers = self.listeners.event_error or self.listeners.error
-                if event ~= "error" and event ~= "event_error" and error_handlers and #error_handlers > 0 then
-                    for _, handler in ipairs(error_handlers) do
-                        local handled, handler_err = pcall(handler, event, err)
-                        if not handled and io and io.stderr then io.stderr:write(debug.traceback(tostring(handler_err), 2), "\n") end
-                    end
-                elseif io and io.stderr then
-                    io.stderr:write(debug.traceback(tostring(err), 2), "\n")
-                end
-            end)
+    local callbacks = self.listeners[event]
+    if not callbacks or #callbacks == 0 then
+        return self
+    end
+    local n = select("#", ...)
+    local a1, a2, args
+    if n == 1 then
+        a1 = ...
+    elseif n == 2 then
+        a1, a2 = ...
+    elseif n > 2 then
+        args = { n = n, ... }
+    end
+    local report = function(err)
+        report_bot_event_error(self, event, err)
+    end
+    for i = 1, #callbacks do
+        local callback = callbacks[i]
+        if n == 0 then
+            event_dispatch.run0(callback, report)
+        elseif n == 1 then
+            event_dispatch.run1(callback, a1, report)
+        elseif n == 2 then
+            event_dispatch.run2(callback, a1, a2, report)
+        else
+            event_dispatch.run(callback, args, report)
         end
     end
     return self
@@ -568,22 +614,25 @@ function Bot:wait_for(event_name, opts)
     local callback = opts.callback
     local on_timeout = opts.on_timeout
 
-    if not self.listeners[event_name] then
-        self.listeners[event_name] = {}
-    end
-
     local done = false
     local listener
     local timer_handle
 
     local function cleanup()
         done = true
-        local listeners = {}
-        for i, l in ipairs(self.listeners[event_name]) do listeners[i] = l end
-        for i, l in ipairs(listeners) do
-            if l == listener then
-                table.remove(self.listeners[event_name], i)
-                break
+        local existing = self.listeners[event_name]
+        if existing then
+            for i = 1, #existing do
+                if existing[i] == listener then
+                    if #existing == 1 then
+                        self.listeners[event_name] = {}
+                    else
+                        local next_list = copy_array(existing)
+                        table.remove(next_list, i)
+                        self.listeners[event_name] = next_list
+                    end
+                    break
+                end
             end
         end
         if timer_handle then
@@ -604,7 +653,14 @@ function Bot:wait_for(event_name, opts)
             end
         end
     end
-    table.insert(self.listeners[event_name], listener)
+    local existing = self.listeners[event_name]
+    if not existing then
+        self.listeners[event_name] = { listener }
+    else
+        local next_list = copy_array(existing)
+        next_list[#next_list + 1] = listener
+        self.listeners[event_name] = next_list
+    end
 
     if opts.timeout then
         if uv and uv.new_timer then
@@ -852,7 +908,13 @@ function Bot:_remove_resources_by_owner(owner)
             if list then
                 for j = #list, 1, -1 do
                     if list[j] == entry.callback then
-                        table.remove(list, j)
+                        if #list == 1 then
+                            self.listeners[entry.event] = nil
+                        else
+                            local next_list = copy_array(list)
+                            table.remove(next_list, j)
+                            self.listeners[entry.event] = next_list
+                        end
                         break
                     end
                 end
@@ -1510,19 +1572,29 @@ function Bot:connect()
         self:emit("ready")
     end)
 
+    local function bind_client(event_name, fn)
+        if self.client._on_sync then
+            self.client:_on_sync(event_name, fn)
+        else
+            self.client:on(event_name, fn)
+        end
+    end
+
+    -- Keep interaction dispatch on a pooled coroutine so slash/context-menu/
+    -- autocomplete callbacks that yield for HTTP never suspend the WS read loop.
     self.client:on("interaction_create", function(interaction)
         self:dispatch_interaction(interaction)
     end)
 
-    self.client:on("message_create", function(message)
-        self:dispatch_message(message)
+    bind_client("message_create", function(message)
+        self:dispatch_message(message, true)
         self:emit("message_create", message)
     end)
 
     -- Forward voice gateway events, needed by voice/Lavalink integrations
     -- to build the voiceUpdate payload.
     for _, event_name in ipairs({ "voice_state_update", "voice_server_update" }) do
-        self.client:on(event_name, function(...)
+        bind_client(event_name, function(...)
             self:emit(event_name, ...)
         end)
     end
@@ -1559,7 +1631,7 @@ function Bot:connect()
         "application_command_permissions_update",
     }
     for _, event_name in ipairs(forwarded_events) do
-        self.client:on(event_name, function(...)
+        bind_client(event_name, function(...)
             self:emit(event_name, ...)
         end)
     end
@@ -1610,7 +1682,7 @@ end
 -- Parses a prefix command out of an incoming Message and invokes its callback.
 -- Tries a two word "group sub" match first (for Bot:bridge_group subcommands,
 -- registered as "group sub"), falling back to a single word match.
-function Bot:dispatch_message(message)
+function Bot:dispatch_message(message, async)
     if message.author and message.author.bot then
         return false
     end
@@ -1654,6 +1726,19 @@ function Bot:dispatch_message(message)
     local func = self.commands[name]
     if not func then
         return false
+    end
+
+    if async then
+        event_dispatch.run0(function()
+            local ctx = self:get_context(message)
+            if not self:run_checks(name, ctx) then
+                return
+            end
+            func(ctx)
+        end, function(err)
+            self:emit("command_error", message, err)
+        end)
+        return true
     end
 
     local ok, err = pcall(function()

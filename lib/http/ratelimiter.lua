@@ -17,9 +17,10 @@
 --   Bucket:isAvailable() -> boolean
 --     Checks if a request can be made now.
 --
---   Manager.new() -> manager_table
+--   Manager.new(opts?) -> manager_table
 --     Creates a new rate limit manager.
---     Returns: manager_table with get_bucket, update_bucket, is_rate_limited methods
+--     opts.global_limit: number | false (default 50; false/0 disables preemptive cap)
+--     Returns: manager_table with get_bucket, update_bucket, is_rate_limited, acquire methods
 --
 --   Manager:get_bucket(path) -> bucket_table
 --     Gets or creates a bucket for a specific API path.
@@ -34,6 +35,8 @@
 --     Checks if global rate limit is reached.
 
 local uv = require("../core/luv_compat")
+
+local SWEEP_INTERVAL_SECONDS = 60
 
 local function now_seconds()
     if uv and uv.gettimeofday then
@@ -53,29 +56,32 @@ local function extract_major_scope(path)
     if type(path) ~= "string" then
         return ""
     end
-    local scopes = {}
+    local scopes = nil
     local webhook_id, webhook_token = path:match("/webhooks/([^/]+)/([^/]+)")
     if webhook_id and webhook_token then
-        scopes[#scopes + 1] = "webhooks:" .. webhook_id .. ":" .. webhook_token
+        scopes = { "webhooks:" .. webhook_id .. ":" .. webhook_token }
     else
         local wid = path:match("/webhooks/([^/]+)")
         if wid then
-            scopes[#scopes + 1] = "webhooks:" .. wid
+            scopes = { "webhooks:" .. wid }
         end
     end
     local channel_id = path:match("/channels/([^/]+)")
     if channel_id then
+        if not scopes then scopes = {} end
         scopes[#scopes + 1] = "channels:" .. channel_id
     end
     local guild_id = path:match("/guilds/([^/]+)")
     if guild_id then
+        if not scopes then scopes = {} end
         scopes[#scopes + 1] = "guilds:" .. guild_id
     end
     local interaction_id, interaction_token = path:match("/interactions/([^/]+)/([^/]+)")
     if interaction_id and interaction_token then
+        if not scopes then scopes = {} end
         scopes[#scopes + 1] = "interactions:" .. interaction_id .. ":" .. interaction_token
     end
-    return table.concat(scopes, "|")
+    return scopes and table.concat(scopes, "|") or ""
 end
 
 local M = {}
@@ -92,26 +98,21 @@ M.Bucket.__index = M.Bucket
 
 -- Create a new rate limit bucket
 function M.Bucket.new()
-    local self = {}
-    setmetatable(self, {
-        __index = M.Bucket
-    })
-
-    -- State
-    self.rate_limit = M.DEFAULTS.rate_limit
-    self.time_remaining = M.DEFAULTS.time_remaining
-    self.reset_after = M.DEFAULTS.reset_after
-    self.remaining = M.DEFAULTS.rate_limit
-    self.limit = M.DEFAULTS.rate_limit
-    self.reset_at = 0
-    self.expires_at = now_seconds() + 300
-
-    return self
+    local now = now_seconds()
+    return setmetatable({
+        rate_limit = M.DEFAULTS.rate_limit,
+        time_remaining = M.DEFAULTS.time_remaining,
+        reset_after = M.DEFAULTS.reset_after,
+        remaining = M.DEFAULTS.rate_limit,
+        limit = M.DEFAULTS.rate_limit,
+        reset_at = 0,
+        expires_at = now + 300,
+    }, M.Bucket)
 end
 
 -- Check if a request can be made
-function M.Bucket:isAvailable()
-    if self.remaining == 0 and now_seconds() >= self.reset_at then
+function M.Bucket:isAvailable(now)
+    if self.remaining == 0 and (now or now_seconds()) >= self.reset_at then
         self.remaining = self.limit
         self.time_remaining = 0
         self.reset_at = 0
@@ -120,13 +121,14 @@ function M.Bucket:isAvailable()
 end
 
 -- Attempt to consume a request from the bucket
-function M.Bucket:consume()
-    self:isAvailable()
+function M.Bucket:consume(now)
+    now = now or now_seconds()
+    self:isAvailable(now)
     if self.remaining > 0 then
         self.remaining = self.remaining - 1
         if self.remaining == 0 and self.reset_at == 0 then
             self.time_remaining = self.reset_after
-            self.reset_at = now_seconds() + self.reset_after
+            self.reset_at = now + self.reset_after
         end
         return true
     end
@@ -143,11 +145,12 @@ function M.Bucket:update(headers)
     local raw_limit = headers["x-ratelimit-limit"] or headers["X-RateLimit-Limit"]
     local raw_reset_after = headers["x-ratelimit-reset-after"] or headers["X-RateLimit-Reset-After"]
 
+    local now = now_seconds()
     if raw_remaining == nil and raw_limit == nil and raw_reset_after == nil then
         self.remaining = self.limit
         self.time_remaining = 0
         self.reset_at = 0
-        self.expires_at = now_seconds() + 300
+        self.expires_at = now + 300
         return
     end
 
@@ -169,7 +172,6 @@ function M.Bucket:update(headers)
         end
     end
 
-    local now = now_seconds()
     if self.remaining == 0 then
         self.time_remaining = self.reset_after
         self.reset_at = now + self.reset_after
@@ -195,16 +197,17 @@ function M.Bucket:set_backoff(retry_after)
 end
 
 -- Check if we're rate limited (remaining == 0 and cooldown not elapsed)
-function M.Bucket:isRateLimited()
-    self:isAvailable()
+function M.Bucket:isRateLimited(now)
+    self:isAvailable(now)
     return self.remaining == 0 and self.time_remaining > 0
 end
 
 -- Get remaining seconds until rate limit resets
-function M.Bucket:getRetryAfter()
-    if self:isRateLimited() then
+function M.Bucket:getRetryAfter(now)
+    now = now or now_seconds()
+    if self:isRateLimited(now) then
         if self.reset_at and self.reset_at > 0 then
-            return math.max(0, self.reset_at - now_seconds())
+            return math.max(0, self.reset_at - now)
         end
         return self.time_remaining
     end
@@ -216,32 +219,61 @@ M.Manager = {}
 M.Manager.__index = M.Manager
 
 -- Create a new rate limit manager
-function M.Manager.new()
-    local self = setmetatable({
+function M.Manager.new(opts)
+    local global_limit = 50
+    if type(opts) == "table" and opts.global_limit ~= nil then
+        if opts.global_limit == false then
+            global_limit = 0
+        else
+            local parsed = tonumber(opts.global_limit)
+            global_limit = (parsed and parsed <= 0) and 0 or (parsed or 50)
+        end
+    end
+    local now = now_seconds()
+    return setmetatable({
         buckets = {},
         route_buckets = {},
-        global_remaining = 50,
-        global_limit = 50,
+        global_remaining = global_limit,
+        global_limit = global_limit,
+        global_window_start = 0,
         global_reset = 0,
         global_time_remaining = 0,
+        _next_sweep_at = now + SWEEP_INTERVAL_SECONDS,
     }, M.Manager)
+end
 
-    return self
+function M.Manager:_maybe_sweep(now)
+    if now < self._next_sweep_at then
+        return
+    end
+    self._next_sweep_at = now + SWEEP_INTERVAL_SECONDS
+    local to_remove = nil
+    for key, bucket in pairs(self.buckets) do
+        if bucket.expires_at and bucket.expires_at < now then
+            if not to_remove then
+                to_remove = {}
+            end
+            to_remove[#to_remove + 1] = key
+        end
+    end
+    if to_remove then
+        for i = 1, #to_remove do
+            self.buckets[to_remove[i]] = nil
+        end
+    end
 end
 
 -- Get or create a bucket for a specific path
-function M.Manager:get_bucket(path)
-    local now = now_seconds()
-    for key, bucket in pairs(self.buckets) do
-        if bucket.expires_at and bucket.expires_at < now then
-            self.buckets[key] = nil
-        end
-    end
+function M.Manager:get_bucket(path, now)
+    now = now or now_seconds()
+    self:_maybe_sweep(now)
     local resolved = (self.route_buckets and self.route_buckets[path]) or path
-    if not self.buckets[resolved] then
-        self.buckets[resolved] = M.Bucket.new()
+    local bucket = self.buckets[resolved]
+    if not bucket then
+        bucket = M.Bucket.new()
+        self.buckets[resolved] = bucket
     end
-    return self.buckets[resolved]
+    return bucket
 end
 
 -- Update a bucket with new rate limit headers
@@ -275,38 +307,102 @@ function M.Manager:consume(path)
 end
 
 -- Check if globally rate limited
-function M.Manager:is_global_rate_limited()
-    if self.global_remaining == 0 and now_seconds() >= self.global_reset then
+function M.Manager:is_global_rate_limited(now)
+    now = now or now_seconds()
+    if self.global_limit <= 0 then
+        if self.global_reset > 0 and now >= self.global_reset then
+            self.global_remaining = 0
+            self.global_time_remaining = 0
+            self.global_reset = 0
+            self.global_window_start = 0
+        end
+        return self.global_reset > 0 and self.global_time_remaining > 0 and now < self.global_reset
+    end
+
+    if self.global_remaining == 0 and now >= self.global_reset then
         self.global_remaining = self.global_limit
         self.global_time_remaining = 0
         self.global_reset = 0
+        self.global_window_start = 0
+    elseif self.global_window_start > 0 and now >= self.global_window_start + 1 and now >= self.global_reset then
+        self.global_remaining = self.global_limit
+        self.global_time_remaining = 0
+        self.global_reset = 0
+        self.global_window_start = 0
     end
     return self.global_remaining == 0 and self.global_time_remaining > 0
 end
 
 -- Get global retry after
-function M.Manager:get_global_retry_after()
-    if self:is_global_rate_limited() then
+function M.Manager:get_global_retry_after(now)
+    now = now or now_seconds()
+    if self:is_global_rate_limited(now) then
         if self.global_reset and self.global_reset > 0 then
-            return math.max(0, self.global_reset - now_seconds())
+            return math.max(0, self.global_reset - now)
         end
         return self.global_time_remaining
     end
     return 0
 end
 
--- Consume a global request (for global rate limit)
-function M.Manager:consume_global()
-    self:is_global_rate_limited()
+-- Consume a global request (fixed 1s window anchored at the first request in the window)
+function M.Manager:consume_global(now)
+    now = now or now_seconds()
+    if self.global_limit <= 0 then
+        return not self:is_global_rate_limited(now)
+    end
+    self:is_global_rate_limited(now)
     if self.global_remaining > 0 then
+        if self.global_window_start == 0 then
+            self.global_window_start = now
+        end
         self.global_remaining = self.global_remaining - 1
         if self.global_remaining == 0 then
-            self.global_time_remaining = 1
-            self.global_reset = now_seconds() + 1
+            local window_end = self.global_window_start + 1
+            local remaining = window_end - now
+            if remaining > 0 then
+                self.global_time_remaining = remaining
+                self.global_reset = window_end
+            else
+                self.global_remaining = self.global_limit
+                self.global_window_start = 0
+                self.global_time_remaining = 0
+                self.global_reset = 0
+            end
         end
         return true
     end
     return false
+end
+
+-- Combined single-lookup acquire for Client:request.
+-- Returns (true, 0) when a token was consumed, or (false, wait_seconds) when blocked.
+function M.Manager:acquire(path)
+    local now = now_seconds()
+    local bucket = self:get_bucket(path, now)
+    local bucket_limited = bucket:isRateLimited(now)
+    local global_limited = self:is_global_rate_limited(now)
+    if bucket_limited or global_limited then
+        local bucket_wait = bucket_limited and math.max(0, bucket.reset_at - now) or 0
+        local global_wait = global_limited and math.max(0, self.global_reset - now) or 0
+        local wait = bucket_wait > global_wait and bucket_wait or global_wait
+        return false, wait > 0 and wait or 0.05
+    end
+    if self.global_limit > 0 and self.global_remaining <= 0 then
+        return false, 0.05
+    end
+    local prev_remaining = bucket.remaining
+    local prev_reset_at = bucket.reset_at
+    local prev_time_remaining = bucket.time_remaining
+    if bucket:consume(now) then
+        if self:consume_global(now) then
+            return true, 0
+        end
+        bucket.remaining = prev_remaining
+        bucket.reset_at = prev_reset_at
+        bucket.time_remaining = prev_time_remaining
+    end
+    return false, 0.05
 end
 
 -- Update global rate limit from headers.
@@ -335,12 +431,14 @@ function M.Manager:update_global(headers)
     if retry_after and is_global then
         self.global_time_remaining = tonumber(retry_after) or 0
         self.global_reset = now_seconds() + self.global_time_remaining
+        self.global_window_start = 0
         if remaining == nil then
             self.global_remaining = 0
         end
     elseif remaining then
         self.global_time_remaining = 0
         self.global_reset = 0
+        self.global_window_start = 0
     end
 end
 
@@ -355,6 +453,7 @@ function M.Manager:set_global_remaining(remaining, limit, reset)
     self.global_limit = limit or self.global_limit
     self.global_time_remaining = reset or 0
     self.global_reset = now_seconds() + self.global_time_remaining
+    self.global_window_start = 0
 end
 
 return {

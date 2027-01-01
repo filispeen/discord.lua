@@ -1,71 +1,118 @@
 -- lib/cache/store.lua
--- LRU Cache Store
+-- O(1) bounded LRU / FIFO Cache Store backed by a doubly-linked list
+-- using parallel tables (no wrapper table per entry).
 
-local function create_cache(max_entries)
+local function create_cache(max_entries, opts)
+    local use_lru = not (opts and opts.lru == false)
+    local entries = {}
+    local prev_key = {}
+    local next_key = {}
+    local head = nil
+    local tail = nil
+    local count = 0
+
     local cache = {
         max_entries = max_entries or 100,
-        entries = {},
-        order = {},
+        entries = entries,
     }
 
-    local function remove_from_order(key)
-        for i = 1, #cache.order do
-            if cache.order[i] == key then
-                table.remove(cache.order, i)
-                break
-            end
+    local function unlink(key)
+        local p = prev_key[key]
+        local n = next_key[key]
+        if p ~= nil then
+            next_key[p] = n
+        else
+            head = n
         end
+        if n ~= nil then
+            prev_key[n] = p
+        else
+            tail = p
+        end
+        prev_key[key] = nil
+        next_key[key] = nil
+    end
+
+    local function append_tail(key)
+        prev_key[key] = tail
+        next_key[key] = nil
+        if tail ~= nil then
+            next_key[tail] = key
+        else
+            head = key
+        end
+        tail = key
     end
 
     function cache.size()
-        return #cache.order
+        return count
     end
 
     function cache.get(key)
-        local entry = cache.entries[key]
-        if not entry then
+        local val = entries[key]
+        if val == nil then
             return nil
         end
-        remove_from_order(key)
-        table.insert(cache.order, key)
-        return entry.value
+        if use_lru and key ~= tail then
+            unlink(key)
+            append_tail(key)
+        end
+        return val
     end
 
     function cache.put(key, value)
-        if cache.entries[key] then
-            cache.entries[key].value = value
-            remove_from_order(key)
-            table.insert(cache.order, key)
+        if value == nil then
+            cache.remove(key)
             return
         end
-        while #cache.order >= cache.max_entries do
-            local old_key = table.remove(cache.order, 1)
-            cache.entries[old_key] = nil
+        if entries[key] ~= nil then
+            entries[key] = value
+            if use_lru and key ~= tail then
+                unlink(key)
+                append_tail(key)
+            end
+            return
         end
-        table.insert(cache.order, key)
-        cache.entries[key] = {value = value}
+        if cache.max_entries <= 0 then
+            return
+        end
+        while count >= cache.max_entries and head ~= nil do
+            local old_key = head
+            unlink(old_key)
+            entries[old_key] = nil
+            count = count - 1
+        end
+        entries[key] = value
+        append_tail(key)
+        count = count + 1
     end
 
     function cache.remove(key)
-        if cache.entries[key] then
-            remove_from_order(key)
-            cache.entries[key] = nil
-            return true
+        if entries[key] == nil then
+            return false
         end
-        return false
+        unlink(key)
+        entries[key] = nil
+        count = count - 1
+        return true
     end
 
     function cache.clear()
-        cache.order = {}
-        cache.entries = {}
+        entries = {}
+        prev_key = {}
+        next_key = {}
+        head = nil
+        tail = nil
+        count = 0
+        cache.entries = entries
     end
 
     function cache.is_full()
-        return #cache.order >= cache.max_entries
+        return count >= cache.max_entries
     end
 
     function cache.has(key)
-        return cache.entries[key] ~= nil
+        return entries[key] ~= nil
     end
 
     return cache

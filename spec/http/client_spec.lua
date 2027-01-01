@@ -207,4 +207,113 @@ describe("HTTP Client interaction callbacks", function()
         assert.equals("https://discord.com/api/v10/interactions/i1/tok/callback?with_response=true", received_url)
         assert.equals("i1", res.interaction.id)
     end)
+
+    it("fast-paths clean ASCII endpoints and channel message bucket keys", function()
+        local previous_http = package.loaded["coro-http"]
+        local urls = {}
+        local keys = {}
+        package.loaded["coro-http"] = {
+            request = function(_, url)
+                urls[#urls + 1] = url
+                return { code = 200 }, "{}"
+            end,
+        }
+        local limiter = {
+            acquire = function() return true, 0 end,
+            update_bucket = function(_, key) keys[#keys + 1] = key end,
+            update_global = function() end,
+        }
+        local client = Client.new("token", limiter)
+        client:post("/channels/12345/messages", { content = "hi" })
+        client:patch("/channels/12345/messages/67890", { content = "edit" })
+        client:patch("/channels/12345/messages/99999", { content = "edit2" })
+        package.loaded["coro-http"] = previous_http
+
+        assert.equals("https://discord.com/api/v10/channels/12345/messages", urls[1])
+        assert.equals("POST:/channels/12345/messages", keys[1])
+        assert.equals("PATCH:/channels/12345/messages/:id", keys[2])
+        assert.equals("PATCH:/channels/12345/messages/:id", keys[3])
+    end)
+
+    it("does not double-sleep on 429 when rate limiter supports backoff", function()
+        local previous_http = package.loaded["coro-http"]
+        local RateLimiter = require("./http/ratelimiter")
+        local calls = 0
+        local sleeps = {}
+        package.loaded["coro-http"] = {
+            request = function()
+                calls = calls + 1
+                if calls == 1 then
+                    return {
+                        code = 429,
+                        { "Retry-After", "0.05" },
+                        { "X-RateLimit-Remaining", "0" },
+                        { "X-RateLimit-Reset-After", "0.05" },
+                        { "X-RateLimit-Scope", "user" },
+                    }, '{"retry_after":0.05,"global":false}'
+                end
+                return { code = 200 }, '{"id":"1"}'
+            end,
+        }
+        local client = Client.new("token", RateLimiter.Manager.new())
+        client._sleep = function(sec)
+            sleeps[#sleeps + 1] = sec
+            local bucket = client.ratelimiter:get_bucket("POST:/channels/429/messages")
+            bucket.reset_at = 0
+        end
+        local res = client:post("/channels/429/messages", { content = "retry" })
+        package.loaded["coro-http"] = previous_http
+
+        assert.equals("1", res.id)
+        assert.equals(2, calls)
+        assert.equals(1, #sleeps)
+    end)
+
+    it("sleeps on 429 when partial limiter lacks acquire/is_rate_limited", function()
+        local previous_http = package.loaded["coro-http"]
+        local calls = 0
+        local sleeps = {}
+        package.loaded["coro-http"] = {
+            request = function()
+                calls = calls + 1
+                if calls == 1 then
+                    return {
+                        code = 429,
+                        { "Retry-After", "0.05" },
+                        { "X-RateLimit-Scope", "user" },
+                    }, '{"retry_after":0.05,"global":false}'
+                end
+                return { code = 200 }, '{"id":"2"}'
+            end,
+        }
+        local partial_limiter = {
+            set_bucket_backoff = function() end,
+        }
+        local client = Client.new("token", partial_limiter)
+        client._sleep = function(sec) sleeps[#sleeps + 1] = sec end
+        local res = client:post("/channels/429/messages", { content = "retry" })
+        package.loaded["coro-http"] = previous_http
+
+        assert.equals("2", res.id)
+        assert.equals(2, calls)
+        assert.same({ 0.05 }, sleeps)
+    end)
+
+    it("does not throw when package.loaded['coro-http'] is false", function()
+        local previous_http = package.loaded["coro-http"]
+        package.loaded["coro-http"] = false
+        local client = Client.new("token", {
+            acquire = function() return true, 0 end,
+        })
+        -- We only need to verify resolve_http() does not crash with index boolean;
+        -- connect will fail cleanly against an invalid port.
+        client.base_url = "http://127.0.0.1:1"
+        client._sleep = function() end
+        local ok, err = pcall(function()
+            client:get("/users/@me")
+        end)
+        package.loaded["coro-http"] = previous_http
+        assert.is_false(ok)
+        assert.is_nil(tostring(err):find("boolean", 1, true))
+    end)
 end)

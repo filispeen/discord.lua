@@ -442,4 +442,26 @@ describe("Message", function()
         assert.equals("/channels/c1/messages/1", calls[2].endpoint)
         assert.same({}, calls[2].payload.attachments)
     end)
+
+    it("parses ISO-8601 timestamps accurately without libc mktime", function()
+        local json = require("./core/json_compat")
+        local epoch = Message.new({
+            id = "t1", channel_id = "c1",
+            timestamp = "1970-01-01T00:00:00Z",
+            edited_timestamp = json.null,
+        })
+        assert.equals(0, epoch.timestamp)
+        assert.is_nil(epoch.edited_timestamp)
+
+        local leap2000 = Message.new({ id = "t2", channel_id = "c1", timestamp = "2000-02-29T12:30:45.123456+00:00" })
+        assert.equals(951827445, leap2000.timestamp)
+
+        local leap2024 = Message.new({ id = "t3", channel_id = "c1", timestamp = "2024-02-29T00:00:00Z" })
+        assert.equals(1709164800, leap2024.timestamp)
+
+        local plus2 = Message.new({ id = "t4", channel_id = "c1", timestamp = "2026-01-01T02:00:00+02:00" })
+        local minus530 = Message.new({ id = "t5", channel_id = "c1", timestamp = "2025-12-31T18:30:00-05:30" })
+        assert.equals(plus2.timestamp, minus530.timestamp)
+        assert.equals(1767225600, plus2.timestamp)
+    end)
 end)

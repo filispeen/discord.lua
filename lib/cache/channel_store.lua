@@ -30,7 +30,7 @@ ChannelStore.__index = ChannelStore
 
 function ChannelStore.new(max_entries)
     local self = setmetatable({
-        cache = create_cache(max_entries or 10000),
+        cache = create_cache(max_entries or 10000, { lru = false }),
     }, ChannelStore)
     return self
 end
@@ -55,7 +55,7 @@ function ChannelStore:put_many(channels, guild_id)
 end
 
 function ChannelStore:get(channel_id)
-    return self.cache.get(channel_id)
+    return self.cache.entries[channel_id]
 end
 
 function ChannelStore:remove(channel_id)
@@ -66,9 +66,18 @@ function ChannelStore:remove_guild(guild_id)
     if not guild_id then
         return
     end
-    for channel_id, entry in pairs(self.cache.entries) do
-        if entry.value.guild_id == guild_id then
-            self.cache.remove(channel_id)
+    local to_remove = nil
+    for channel_id, channel in pairs(self.cache.entries) do
+        if channel.guild_id == guild_id then
+            if not to_remove then
+                to_remove = {}
+            end
+            to_remove[#to_remove + 1] = channel_id
+        end
+    end
+    if to_remove then
+        for i = 1, #to_remove do
+            self.cache.remove(to_remove[i])
         end
     end
 end

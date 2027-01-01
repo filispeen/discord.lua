@@ -5,9 +5,10 @@ local BaseFlags = class("BaseFlags")
 
 function BaseFlags.new(value, definitions, opts)
     if type(value) == "table" and definitions and opts == nil then opts, value = value, 0 end
-    local self = { value = tonumber(value) or 0, definitions = definitions or {} }
-    setmetatable(self, { __index = BaseFlags })
-    for name, enabled in pairs(opts or {}) do self:set(name, enabled) end
+    local self = setmetatable({ value = tonumber(value) or 0, definitions = definitions or {} }, BaseFlags)
+    if opts ~= nil then
+        for name, enabled in pairs(opts) do self:set(name, enabled) end
+    end
     return self
 end
 
@@ -39,9 +40,15 @@ end
 local function make_type(name, definitions)
     local T = class(name)
     for method, value in pairs(BaseFlags) do T[method] = value end
+    T.__index = T
     function T.new(value, opts)
-        local self = BaseFlags.new(value, definitions, opts)
-        setmetatable(self, { __index = T })
+        if type(value) == "table" and opts == nil then
+            opts, value = value, 0
+        end
+        local self = setmetatable({ value = tonumber(value) or 0, definitions = definitions }, T)
+        if opts ~= nil then
+            for flag_name, enabled in pairs(opts) do self:set(flag_name, enabled) end
+        end
         return self
     end
     function T.all()
