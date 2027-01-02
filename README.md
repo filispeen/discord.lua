@@ -2,7 +2,7 @@
 
 ![discord.lua](md/wd.svg)
 
-<p><sub>High-performance asynchronous Discord API v10 library for Lua &amp; Luvit</sub></p>
+<p><sub>Discord API v10 library for Lua and Luvit</sub></p>
 
 ![CI](https://img.shields.io/github/actions/workflow/status/filispeen/discord.lua/ci.yml?branch=master&style=for-the-badge)
 ![Lint](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/filispeen/b673d810ff3949b6298d705c5fad191a/raw/lint-badge.json&style=for-the-badge)
@@ -17,18 +17,18 @@
 
 </div>
 
-`discord.lua` is an asynchronous Discord API v10 library for Lua on the [Luvit](https://luvit.io/) runtime (LuaJIT + libuv). It bundles Gateway events, cache-backed models, REST with proactive per-route and global rate limiting, prefix/slash/hybrid commands, Views, Modals, Components V2, declarative cogs, voice (Opus + DAVE E2EE), and automatic sharding in a single package.
+`discord.lua` is an async Discord API v10 library for Lua on [Luvit](https://luvit.io/) (LuaJIT + libuv). One package covers Gateway events, cache-backed models, REST with proactive per-route and global rate limiting, prefix/slash/hybrid commands, Views, Modals, Components V2, declarative cogs, voice (Opus + DAVE E2EE), and automatic sharding.
 
-Built on Luvit coroutines and tuned for LuaJIT, `discord.lua` lets you write linear, readable Lua without `async`/`await` function coloring while delivering ~15 ms cold start, ~8 MB baseline RAM, and hot paths that outperform both `discord.py` and `discord.js`.
+Luvit coroutines let you write normal synchronous-looking Lua without `async`/`await` coloring. Running on LuaJIT, `discord.lua` cold-starts in ~15 ms, uses ~8 MB of baseline RAM, and beats `discord.py` and `discord.js` on the CPU-bound benchmarks below.
 
 ## Why discord.lua?
 
-### Developer ergonomics and batteries included
+### Ergonomics
 
-- **No `async`/`await` coloring:** Luvit coroutines provide non-blocking I/O with straightforward synchronous-looking Lua code — no event-loop plumbing, promise chains, or `async def` boilerplate.
-- **Complete bot framework out of the box:** Unlike `discord.js` (which leaves prefix routing, cooldowns, cogs, and hybrid commands to user code or extra packages) and `Discordia` (which has no high-level slash command, View, Modal, or Components V2 API), `discord.lua` ships with declarative cogs (`discord.cog`), typed option builders (`discord.option`), hybrid prefix + slash commands, checks, cooldowns, background tasks, wildcard interaction/modal routing, Views with timeouts, and Components V2.
-- **Optional verified voice bundle:** On Linux x64 and Windows x64, setting `DISCORD_LUA_AUTO_INSTALL=1` before the first `require("discord.lua")` (or running `install.lua`) automatically downloads and verifies the native voice bundle (`libsodium`, `libopus`, `libdave`, `ffmpeg`, `ffprobe`, plus `libssp-0.dll` on Windows).
-- **Tiny footprint for cheap hosting:** ~8.3 MB baseline RSS and ~21.3 MB peak RSS under a 5,000-message burst — roughly **2.5× to 6× less RAM** than `discord.py` (~52 MB) and `discord.js` (~130 MB), ideal for micro-VPS instances and multi-bot hosts.
+- Coroutines handle non-blocking I/O directly. You don't need event-loop plumbing, promise chains, or `async def` boilerplate.
+- High-level bot tooling comes built in. Unlike `discord.js` (which leaves prefix routing, cooldowns, cogs, and hybrid commands to user code or extra packages) and `Discordia` (which has no high-level slash command, View, Modal, or Components V2 API), `discord.lua` includes declarative cogs (`discord.cog`), typed option builders (`discord.option`), hybrid prefix and slash commands, checks, cooldowns, background tasks, wildcard interaction and modal routing, Views with timeouts, and Components V2.
+- On Linux x64 and Windows x64, setting `DISCORD_LUA_AUTO_INSTALL=1` before the first `require("discord.lua")` (or running `install.lua`) downloads and verifies the optional native voice bundle (`libsodium`, `libopus`, `libdave`, `ffmpeg`, `ffprobe`, plus `libssp-0.dll` on Windows).
+- Baseline RSS is ~8.3 MB, rising to ~21.3 MB peak RSS during a 5,000-message burst. That peak is roughly **2.5× to 6× less RAM** than `discord.py` (~52 MB) and `discord.js` (~130 MB), fitting several bots comfortably on a small VPS.
 
 ### Performance benchmarks
 
@@ -49,9 +49,9 @@ Results from the latest `sync` GitHub Actions benchmark run ([`53230019420`](htt
 | REST 429 retry recovery (`50 ms` `Retry-After`) | **54.16 ms** | 161.29 ms | **50.97 ms** | **2.98×** faster than js (~3 ms behind py) |
 
 > [!NOTE]
-> `*` `discord.js` v14 does not ship a built-in prefix command router, so the benchmark uses a manual `Collection` lookup router for `discord.js`.
+> `*` `discord.js` v14 has no built-in prefix command router, so the benchmark uses a manual `Collection` lookup router.
 >
-> On mock REST throughput, both `discord.lua` (`50.60` seq / `50.00` conc req/s) and `discord.js` (`49.50` / `47.60` req/s) proactively enforce Discord's **50 req/s global rate limit** client-side, whereas `discord.py` (`5,973.7` seq / `8,868.2` conc req/s) throttles reactively on HTTP `429`. Full methodology and reproduction instructions are in [`benchmarks/README.md`](benchmarks/README.md) (Ukrainian).
+> In the mock REST tests, `discord.lua` (`50.60` seq / `50.00` conc req/s) and `discord.js` (`49.50` / `47.60` req/s) both proactively enforce Discord's **50 req/s global rate limit** on the client side. `discord.py` (`5,973.7` seq / `8,868.2` conc req/s) throttles reactively on HTTP `429`. Methodology and reproduction steps are in [`benchmarks/README.md`](benchmarks/README.md) (Ukrainian).
 
 ## Features
 
@@ -66,13 +66,13 @@ Results from the latest `sync` GitHub Actions benchmark run ([`53230019420`](htt
 | Discord API v10 Models | Embeds, attachments, AutoMod, Scheduled Events, Polls, Monetization, Soundboard, Application Emojis | [`docs/api/additional-models.md`](docs/api/additional-models.md) |
 | Voice & Audio | Playback and recording sinks, Opus, libsodium, DAVE E2EE, optional verified native bundle | [`docs/guides/voice.md`](docs/guides/voice.md) |
 
-### Performance optimizations (built-in)
+### Performance optimizations
 
-- **O(1) bounded cache stores:** Two-level guild/channel maps with intrusive doubly-linked O(1) FIFO queues and zero composite string keys for messages, members, and roles, FIFO eviction for channels, and O(1) LRU eviction for voice states ([`lib/cache/`](lib/cache/)).
-- **LuaJIT-optimized JSON codec:** Optional `string.buffer` fast paths, `json.null` identity preservation, and Luvit `json`/`dkjson` compatibility (decoded `{}` does not retain `__jsontype`) ([`lib/core/fast_json.lua`](lib/core/fast_json.lua)).
-- **Pooled coroutine dispatch:** Bounded coroutine pooling, copy-on-write listener arrays, and synchronous internal `Shard → ShardManager → Client → Bot` forwarding that skips redundant coroutine hops ([`lib/core/event_dispatch.lua`](lib/core/event_dispatch.lua), [`lib/gateway/`](lib/gateway/)).
-- **Low-latency HTTP transport:** Keep-alive `TCP_NODELAY` single-write HTTP/1.1 transport with DNS caching and proactive per-route + global rate limiting ([`lib/http/transport.lua`](lib/http/transport.lua), [`lib/http/ratelimiter.lua`](lib/http/ratelimiter.lua)).
-- **Low-allocation models, UI, and routing:** Shared class metatables, register-only 5-row layout scanning in `View`, pure-integer ISO-8601 parsing, and byte-scanned prefix command dispatch ([`lib/models/`](lib/models/), [`lib/ui/`](lib/ui/), [`lib/commands/bot.lua`](lib/commands/bot.lua)).
+- Message, member, and role caches use two-level guild/channel maps with intrusive doubly-linked O(1) FIFO queues and no composite string keys; channels use FIFO eviction, and voice states use O(1) LRU ([`lib/cache/`](lib/cache/)).
+- The JSON codec uses optional `string.buffer` fast paths, keeps `json.null` identity intact, and stays compatible with Luvit `json`/`dkjson` (decoded `{}` does not retain `__jsontype`) ([`lib/core/fast_json.lua`](lib/core/fast_json.lua)).
+- Event dispatch uses a bounded coroutine pool, copy-on-write listener arrays, and synchronous `Shard → ShardManager → Client → Bot` forwarding to avoid extra coroutine hops ([`lib/core/event_dispatch.lua`](lib/core/event_dispatch.lua), [`lib/gateway/`](lib/gateway/)).
+- HTTP runs over a keep-alive `TCP_NODELAY` single-write HTTP/1.1 transport with DNS caching and proactive per-route and global rate limiting ([`lib/http/transport.lua`](lib/http/transport.lua), [`lib/http/ratelimiter.lua`](lib/http/ratelimiter.lua)).
+- Models, UI, and prefix routing cut allocations via shared class metatables, a register-only 5-row layout scan in `View`, integer-only ISO-8601 parsing, and byte-scanned prefix dispatch ([`lib/models/`](lib/models/), [`lib/ui/`](lib/ui/), [`lib/commands/bot.lua`](lib/commands/bot.lua)).
 
 ## Feature comparison
 
@@ -207,21 +207,21 @@ bot:run(assert(os.getenv("DISCORD_TOKEN"), "DISCORD_TOKEN is required"))
 <details>
 <summary>All examples in <code>examples/</code></summary>
 
-- [`examples/basic_bot.lua`](examples/basic_bot.lua) — Minimal bot with a `ping` prefix command
-- [`examples/on_message.lua`](examples/on_message.lua) — Listening to the `message_create` event
-- [`examples/interaction_bot.lua`](examples/interaction_bot.lua) — Slash commands and interactions
-- [`examples/cog_bot.lua`](examples/cog_bot.lua) — Modular bot with declarative cogs, `discord.option`, and wildcard component handlers
-- [`examples/view_button.lua`](examples/view_button.lua) — Interactive button with a `View` timeout
-- [`examples/hybrid_command.lua`](examples/hybrid_command.lua) — Hybrid command (prefix and slash)
-- [`examples/voice_play.lua`](examples/voice_play.lua) — Playing audio with the voice client
-- [`examples/voice_record.lua`](examples/voice_record.lua) — Recording voice audio to sinks
-- [`examples/sharded_bot.lua`](examples/sharded_bot.lua) — Auto-sharded gateway setup
+- [`examples/basic_bot.lua`](examples/basic_bot.lua): Minimal bot with a `ping` prefix command
+- [`examples/on_message.lua`](examples/on_message.lua): Listening to the `message_create` event
+- [`examples/interaction_bot.lua`](examples/interaction_bot.lua): Slash commands and interactions
+- [`examples/cog_bot.lua`](examples/cog_bot.lua): Modular bot with declarative cogs, `discord.option`, and wildcard component handlers
+- [`examples/view_button.lua`](examples/view_button.lua): Interactive button with a `View` timeout
+- [`examples/hybrid_command.lua`](examples/hybrid_command.lua): Hybrid command (prefix and slash)
+- [`examples/voice_play.lua`](examples/voice_play.lua): Playing audio with the voice client
+- [`examples/voice_record.lua`](examples/voice_record.lua): Recording voice audio to sinks
+- [`examples/sharded_bot.lua`](examples/sharded_bot.lua): Auto-sharded gateway setup
 
 </details>
 
 ## Architecture
 
-Incoming Gateway WebSocket frames flow synchronously from `Shard` through `ShardManager` into `Client` (updating O(1) bounded FIFO/LRU cache stores) and then `Bot`, which dispatches prefix commands, interactions, and user event listeners on bounded pooled coroutines so handlers can yield for HTTP calls without blocking the read loop. Outbound REST calls share a keep-alive `TCP_NODELAY` transport coordinated by per-route and global rate-limit buckets.
+Gateway WebSocket frames pass synchronously from `Shard` through `ShardManager` into `Client` (updating the O(1) bounded FIFO/LRU cache stores) and on to `Bot`. `Bot` runs prefix commands, interactions, and user event listeners on bounded pooled coroutines, so handlers can yield on HTTP calls without stalling the read loop. Outbound REST calls share a keep-alive `TCP_NODELAY` transport with per-route and global rate-limit buckets.
 
 <details>
 <summary>Pipeline diagram and subsystem map</summary>
@@ -254,7 +254,7 @@ flowchart TD
 
 ## Development, testing, and benchmarks
 
-Install dependencies with Lit, then run linting, tests, or the cross-library benchmark suite from the repository root:
+Run these from the repository root:
 
 ```bash
 # Install Luvit dependencies
@@ -273,7 +273,7 @@ python3 benchmarks/run.py --targets lua --suites startup,gateway,micro
 
 ## Documentation
 
-Full documentation is published at **[filispeen.github.io/discord.lua](https://filispeen.github.io/discord.lua/)**.
+Docs live at **[filispeen.github.io/discord.lua](https://filispeen.github.io/discord.lua/)**.
 
 - [`docs/getting-started/installation.md`](docs/getting-started/installation.md): Runtime setup and native voice bundle requirements.
 - [`docs/getting-started/first-bot.md`](docs/getting-started/first-bot.md): Step-by-step first bot walkthrough.
@@ -282,7 +282,7 @@ Full documentation is published at **[filispeen.github.io/discord.lua](https://f
 - [`docs/guides/extensions-cogs-and-tasks.md`](docs/guides/extensions-cogs-and-tasks.md): Declarative cogs, hot reload, and background tasks.
 - [`docs/guides/voice.md`](docs/guides/voice.md): Voice playback and recording.
 - [`docs/api/bot.md`](docs/api/bot.md): `Bot` API reference.
-- [`benchmarks/README.md`](benchmarks/README.md) (Ukrainian): Benchmark methodology, mock server architecture, and reproduction guide.
+- [`benchmarks/README.md`](benchmarks/README.md) (Ukrainian): Benchmark methodology, mock server setup, and reproduction steps.
 
 ## Star history
 
@@ -290,5 +290,5 @@ Full documentation is published at **[filispeen.github.io/discord.lua](https://f
 
 ## Reference and acknowledgments
 
-- [Pycord](https://github.com/Pycord-Development/pycord/) — API design inspiration for high-level commands, Views, and cogs.
-- [Luvit](https://luvit.io/) and [LuaJIT](https://luajit.org/) — asynchronous runtime and JIT compiler powering `discord.lua`.
+- [Pycord](https://github.com/Pycord-Development/pycord/): API inspiration for commands, Views, and cogs.
+- [Luvit](https://luvit.io/) and [LuaJIT](https://luajit.org/): async runtime and JIT compiler behind `discord.lua`.
