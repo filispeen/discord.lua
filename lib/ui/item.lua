@@ -32,9 +32,6 @@ function Item:set_row(row)
         error("row must be between 0 and 4")
     end
     self.row = row
-    if self.view then
-        self.view._weights_dirty = true
-    end
     return self
 end
 

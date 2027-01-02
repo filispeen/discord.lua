@@ -232,4 +232,31 @@ describe("View", function()
         assert.same({ 0 }, ch.channel_types)
         assert.is_true(ch.disabled)
     end)
+
+    it("reflects direct item.row mutation on attached items during subsequent add()", function()
+        local view = View.new()
+        local row0 = {}
+        for i = 1, 5 do
+            row0[i] = make_button("r0_" .. i)
+            view:add(row0[i])
+        end
+
+        -- Fill row 1 with 4 items
+        for i = 1, 4 do
+            local btn = make_button("r1_" .. i)
+            btn.row = 1
+            view:add(btn)
+        end
+
+        -- Directly move row0[5] to row 1 (without set_row): row 0 now has 4, row 1 now has 5
+        row0[5].row = 1
+
+        local refill = make_button("refill_r0")
+        view:add(refill)
+        assert.equals(0, refill.row)
+
+        local skip_r1 = make_button("skip_r1")
+        view:add(skip_r1)
+        assert.equals(2, skip_r1.row)
+    end)
 end)

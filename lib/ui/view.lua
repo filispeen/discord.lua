@@ -39,26 +39,9 @@ local function is_valid_row(row)
     return type(row) == "number" and row == row and row % 1 == 0 and row >= 0 and row < MAX_ROWS
 end
 
-local function recompute_row_weights(self)
-    local weights = { 0, 0, 0, 0, 0 }
-    local items = self.items
-    for i = 1, #items do
-        local existing = items[i]
-        if not existing.v2 and existing.type ~= "action_row" and is_valid_row(existing.row) then
-            local idx = existing.row + 1
-            weights[idx] = weights[idx] + (existing.width or 1)
-        end
-    end
-    self._row_weights = weights
-    self._weights_dirty = false
-    return weights
-end
-
 function View.new(opts)
     return setmetatable({
         items = {},
-        _row_weights = { 0, 0, 0, 0, 0 },
-        _weights_dirty = false,
         timeout_ms = opts and opts.timeout or nil,
         stopped = false,
         on_timeout = nil,
@@ -67,14 +50,33 @@ function View.new(opts)
 end
 
 local function next_free_row(self, item)
-    local weights = self._weights_dirty and recompute_row_weights(self) or self._row_weights
-    local width = (item and item.width) or 1
-    for i = 1, MAX_ROWS do
-        if weights[i] + width <= 5 then
-            return i - 1
+    local w0, w1, w2, w3, w4 = 0, 0, 0, 0, 0
+    local items = self.items
+    for i = 1, #items do
+        local existing = items[i]
+        if not existing.v2 and existing.type ~= "action_row" then
+            local r = existing.row
+            local w = existing.width or 1
+            if r == 0 then
+                w0 = w0 + w
+            elseif r == 1 then
+                w1 = w1 + w
+            elseif r == 2 then
+                w2 = w2 + w
+            elseif r == 3 then
+                w3 = w3 + w
+            elseif r == 4 then
+                w4 = w4 + w
+            end
         end
     end
 
+    local width = (item and item.width) or 1
+    if w0 + width <= 5 then return 0 end
+    if w1 + width <= 5 then return 1 end
+    if w2 + width <= 5 then return 2 end
+    if w3 + width <= 5 then return 3 end
+    if w4 + width <= 5 then return 4 end
     return nil
 end
 
@@ -90,9 +92,6 @@ function View:add(item)
             end
             item.row = row
         end
-        local weights = self._weights_dirty and recompute_row_weights(self) or self._row_weights
-        local idx = item.row + 1
-        weights[idx] = weights[idx] + (item.width or 1)
     end
 
     item.view = self
@@ -110,9 +109,6 @@ function View:remove(item_or_custom_id)
     for i, item in ipairs(self.items) do
         if item == item_or_custom_id or item.custom_id == target_id then
             table.remove(self.items, i)
-            if not item.v2 and item.type ~= "action_row" then
-                self._weights_dirty = true
-            end
             return self
         end
     end
@@ -205,8 +201,6 @@ end
 
 function View:clear()
     self.items = {}
-    self._row_weights = { 0, 0, 0, 0, 0 }
-    self._weights_dirty = false
     return self
 end
 
