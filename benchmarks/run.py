@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified benchmark runner comparing discord.py, discord.js, and discord.lua."""
+"""Unified benchmark runner comparing discord.py, discord.js, discord.lua, and Discordia."""
 
 from __future__ import annotations
 
@@ -29,12 +29,13 @@ if str(BENCH_DIR) not in sys.path:
 from mock_server import MockConfig, MockDiscordServer  # noqa: E402
 
 BENCH_MARKER = "BENCH_RESULT:"
-ALL_TARGETS = ("python", "js", "lua")
+ALL_TARGETS = ("python", "js", "lua", "discordia")
 ALL_SUITES = ("startup", "gateway", "micro", "live")
 TARGET_LABELS = {
     "python": "discord.py",
     "js": "discord.js",
     "lua": "discord.lua",
+    "discordia": "Discordia",
 }
 
 # Approximate relative single-thread performance scores for common GitHub Actions / Azure CPUs
@@ -229,6 +230,22 @@ def check_target(target: str, python_bin: str | None, node_bin: str | None, luvi
             return False, "Luvit deps/ missing. Run: lit install (in repo root)", luvit_bin
         return True, f"discord.lua via {luvit_bin}", luvit_bin
 
+    if target == "discordia":
+        if not luvit_bin:
+            return (
+                False,
+                "Luvit not found. Install via https://github.com/luvit/lit/raw/master/get-lit.sh "
+                "or pass --luvit-bin /path/to/luvit",
+                None,
+            )
+        if not (BENCH_DIR / "discordia" / "deps" / "discordia").exists():
+            return (
+                False,
+                "Discordia not installed. Run: (cd benchmarks/discordia && lit install)",
+                luvit_bin,
+            )
+        return True, f"Discordia via {luvit_bin}", luvit_bin
+
     return False, f"Unknown target: {target}", None
 
 
@@ -239,6 +256,8 @@ def target_command(target: str, binary: str, suite: str) -> tuple[list[str], Pat
         return [binary, str(BENCH_DIR / "js" / f"bench_{suite}.mjs")], BENCH_DIR / "js"
     if target == "lua":
         return [binary, str(BENCH_DIR / "lua" / f"bench_{suite}.lua")], REPO_ROOT
+    if target == "discordia":
+        return [binary, str(BENCH_DIR / "discordia" / f"bench_{suite}.lua")], BENCH_DIR / "discordia"
     raise ValueError(f"Unsupported target: {target}")
 
 
@@ -866,6 +885,22 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             )
         lines.append("")
 
+    notes: list[str] = []
+    for t in targets:
+        gw_note = results.get("gateway", {}).get(t, {}).get("note")
+        if gw_note:
+            notes.append(f"**{TARGET_LABELS[t]} (gateway):** {gw_note}")
+        micro_metrics = results.get("micro", {}).get(t, {}).get("metrics", {})
+        for metric_key, metric_val in micro_metrics.items():
+            if isinstance(metric_val, dict) and metric_val.get("note"):
+                notes.append(f"**{TARGET_LABELS[t]} ({metric_key}):** {metric_val['note']}")
+    if notes:
+        lines.append("## Notes")
+        lines.append("")
+        for note in notes:
+            lines.append(f"- {note}")
+        lines.append("")
+
     if report.get("errors"):
         lines.append("## Errors / Skipped")
         lines.append("")
@@ -878,12 +913,12 @@ def render_markdown_report(report: dict[str, Any]) -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run benchmarks comparing discord.py, discord.js, and discord.lua"
+        description="Run benchmarks comparing discord.py, discord.js, discord.lua, and Discordia"
     )
     parser.add_argument(
         "--targets",
         default="all",
-        help="Targets: all, or comma-separated python,js,lua (default: all)",
+        help="Targets: all, or comma-separated python,js,lua,discordia (default: all)",
     )
     parser.add_argument(
         "--suites",

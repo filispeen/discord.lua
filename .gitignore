@@ -41,6 +41,9 @@ site/
 # Benchmark local artifacts
 benchmarks/js/node_modules/
 benchmarks/python/.venv/
+benchmarks/discordia/deps/
+benchmarks/discordia/gateway.json
+benchmarks/discordia/discordia.log
 benchmarks/results/
 
 # Hidden files and directories (keep repository configuration)

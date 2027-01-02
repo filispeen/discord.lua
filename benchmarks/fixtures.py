@@ -100,6 +100,10 @@ def make_ready_payload(ws_url: str, guild_ids: list[str]) -> dict[str, Any]:
         "v": 10,
         "user": make_bot_user(),
         "guilds": [{"id": gid, "unavailable": True} for gid in guild_ids],
+        # Empty arrays required by Discordia's v8 EventHandler.READY (ignored by v10 targets)
+        "private_channels": [],
+        "relationships": [],
+        "presences": [],
         "session_id": "bench-session-0001",
         "resume_gateway_url": ws_url,
         "shard": [0, 1],
