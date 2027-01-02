@@ -42,16 +42,18 @@ Returns true when one of the member's role entries has the same `id` or `name` a
 
 Returns the matching role ID or `nil`.
 
-Member fields include `user`, `roles`, `joined_at`, `deaf`, `mute`, `pending`, and `nick`. Gateway caches may hold raw member-shaped data instead of this wrapper in some paths.
+Member fields include `user`, `roles`, `joined_at`, `deaf`, `mute`, `pending`, `nick`, and `communication_disabled_until` (`json.null` is normalized to `nil`). Note that `has_role` and `get_role_id` compare `r.id` and `r.name`, so they expect `self.roles` entries to be role tables rather than raw snowflake strings from gateway payloads. Gateway caches store raw member payloads instead of `Member` wrappers.
 
 ## `User`
 
-`User` fields include `id`, `username`, `discriminator`, `global_name`, `avatar`, `avatar_asset`, `bot`, `system`, locale, flags, banner, and optional primary-guild/collectible data.
+`User` fields include `id`, `username`, `discriminator`, `global_name`, `avatar`, `avatar_asset`, `bot`, `system`, `mfa_enabled`, `locale`, `verified`, `email`, `flags`, `premium_type`, `accent_color`, `banner`, `banner_asset`, `primary_guild`, and `collectibles`.
 
 ### `User:get_display_name()`
 
-Returns the username for bot users, otherwise `username .. "#" .. discriminator`.
+Returns `username` for bot users, otherwise `username .. "#" .. discriminator`.
 
 ## Roles and permissions
 
-Role and permission models are used by guild/cache and REST APIs. `discord.Permissions` exposes the permission wrapper, and `lib/models/permission.lua` contains bit/permission helpers. Use the numeric Discord permission bits accepted by the current model; do not assume role lookups through `Bot:get_role`, which currently returns `nil`.
+Role and permission models are used by guild/cache and REST APIs. `Role` exposes `id`, `name`, `color`, `colour` (a `Colour` instance), `hoist`, `mentionable`, `permissions`, `position`, `managed`, `icon`, `emoji`, and `get_rgb()`. `Bot:get_role(guild_id, role_id)` delegates to `Client:get_role(guild_id, role_id)`, which returns the cached raw role payload from `RoleStore` (or scans all cached guilds when `role_id` is omitted) and returns `nil` only when no client exists or the role is not cached.
+
+`discord.Permissions` exposes the permission wrapper and flag constants, and `lib/models/permission.lua` contains bit/permission helpers.

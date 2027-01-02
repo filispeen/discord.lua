@@ -1,6 +1,6 @@
 # Basic bot
 
-This prefix bot uses the package-call constructor so the intent bitfield reaches the correct parameter.
+This prefix bot enables `GUILDS`, `GUILD_MESSAGES`, and `MESSAGE_CONTENT` (also enable Message Content in the Discord Developer Portal) and listens for `command_error`. Both `discord(intents)` and `discord.Bot(intents)` accept the same arguments.
 
 ```lua
 local discord = require("discord.lua")

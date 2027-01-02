@@ -1,6 +1,6 @@
 # UI components
 
-UI modules are currently loaded from `discord.lua/lib/ui/...`; they are not all re-exported from `require("discord.lua")`.
+All UI components listed below are exported on `discord.ui` and available individually under `discord.lua/lib/ui/...`. Only the base `Item` class (`discord.lua/lib/ui/item`) is not re-exported from `require("discord.lua")`. Every UI item class except `View` and `Modal` inherits from `Item` (`class.isInstanceOf(x, Item)`).
 
 ## `View`
 
@@ -10,28 +10,29 @@ Creates a view. `opts.timeout` is a timeout in milliseconds.
 
 ### `view:add(item)` / `view:remove(item_or_custom_id)` / `view:clear()`
 
-Manage view items and return the view.
+Manage view items and return the view. For items without `v2 = true` and `type ~= "action_row"`, `view:add(item)` validates `item.row` as an integer in `0..4` (rejecting floats and `NaN`), matching `item:set_row(row)`. Direct mutation of `item.row` to another integer in `0..4` moves the item on the next `to_components()` call; `to_components()` does not re-validate mutated values and ignores rows outside `0..4`.
 
 ### `view:find_item(custom_id)`
 
-Recursively searches view items (including `ActionRow`, `Section.accessory`, `Container`, `Collapsible`, and `OverflowMenu` groups) and returns the matching item or `nil`.
+Recursively searches view items (across `ActionRow`, `Section.accessory`, `Label.component`, `Container`, `Collapsible`, and `OverflowMenu` groups) and returns the matching item or `nil`.
 
 ### `view:has_v2()`
 
-Recursively checks whether the view contains any Components V2 item (including `Collapsible`, `Container`, `Section`, or `OverflowMenu` inside an `ActionRow` or `Section.accessory`). Use this to decide when to set `IS_COMPONENTS_V2` (`32768`) on outgoing message flags.
+Recursively checks whether any item has `v2 == true` or `is_v2_component == true` (across `accessory`, `component`, `items`, `components`, and `groups`). Use this to decide when to set `IS_COMPONENTS_V2` (`32768`) on outgoing message flags.
 
-### `view:timeout(milliseconds)` / `view:stop()`
+### `view:timeout(milliseconds)` / `view:start_timeout()` / `view:stop()`
 
-Sets the timeout or stops the view. Stopped views are not searched by the Bot dispatcher.
+Sets the timeout, starts (or restarts) the timeout timer, or stops the view. `Bot:component(view)` calls `view:start_timeout()` automatically. Stopped views are skipped by the Bot dispatcher.
 
 ### `view:to_components()`
 
-Returns an array suitable for an interaction response's `components` option. Non-top-level items such as `Button`, `Select`, and `OverflowMenu` are automatically grouped into `ActionRow` containers.
+Returns an array suitable for an interaction response's `components` option. Items without `v2 = true` or `type == "action_row"` (including `Button`, `Select`, and `OverflowMenu`, which sets `is_v2_component = true` rather than `v2 = true`) are grouped into `ActionRow` containers by `item.row`.
 
 ## Standard items
 
 | Module | Constructor | Payload method |
 |---|---|---|
+| `ui/item` | `Item.new(kind)` | `set_row(row)`, `to_component()` (base class) |
 | `ui/button` | `Button.new(opts)` | `to_component()` |
 | `ui/select` | `Select.new(opts)` | `add_option`, `to_component()` |
 | `ui/input_text` | `InputText.new(opts)` | `refresh_state`, `to_component()` |

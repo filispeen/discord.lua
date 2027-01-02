@@ -46,7 +46,7 @@ voice:stop()
 voice:disconnect()
 ```
 
-`play_ffmpeg` accepts a non-empty source string and optional FFmpeg options such as `before_options`, `options`, `loglevel`, `pipe`, and `prebuffer_frames`. It returns `true, source` or `false, error`. `set_volume(number)` works only for active PCM sources; it returns `false, message` for an inactive client, negative value, or Opus passthrough source.
+`play_ffmpeg` accepts a non-empty source string and optional FFmpeg options such as `before_options`, `options`, `loglevel`, `pipe`, `prebuffer_frames`, and `executable`. It returns `true, source` or `false, error`. `set_volume(number)` works only for active PCM sources; it returns `false, message` for an inactive client, negative value, or Opus passthrough source.
 
 ## Recording
 
@@ -69,9 +69,9 @@ end)
 ## Limitations and native dependencies
 
 - `GUILD_VOICE_STATES` is required to find a user's voice channel through the cache.
-- Playback relies on FFmpeg. On `windows-x64` and `linux-x64`, the native bundle downloads automatically the first time `discord.lua` is required; other platforms need a compatible executable discoverable by the library.
-- Opus encoding/decoding, Discord voice encryption, and DAVE require native Opus, libsodium, and libdave libraries. Automatic bundles support Windows and Linux x64; see [Installation](../getting-started/installation.md#native-voice-bundle) for requirements and supported platforms.
+- Playback relies on FFmpeg. On `windows-x64` and `linux-x64`, `discord.lua` runs the native bundle installer on `require` only when `DISCORD_LUA_AUTO_INSTALL=1` is set and bundle files are missing; otherwise install the bundle manually or provide a compatible executable on `PATH` (or via `opts.executable`).
+- Opus encoding/decoding, Discord voice encryption, and DAVE require native Opus, libsodium, and libdave libraries. Prebuilt bundles support Windows and Linux x64; see [Installation](../getting-started/installation.md#native-voice-bundle) for requirements and supported platforms.
 - `VoiceClient:set_volume` cannot alter an Opus passthrough source. Use PCM/FFmpeg audio for adjustable volume.
 - Connection is asynchronous. `Channel:connect` returning a `VoiceClient` does not mean the voice gateway is ready for recording or packets yet.
-- DAVE support is implemented in the voice gateway through `dave_ffi`/`DaveSession`; its availability depends on the native runtime. The current code emits a `dave_unavailable` gateway event when it cannot use DAVE rather than exposing a configuration switch in `Bot`.
-- Recording needs real incoming audio and a working Opus decoder. Without a native decoder, the receive-side PCM path is unavailable.
+- DAVE support is implemented in the voice gateway through `dave_ffi`/`DaveSession`; its availability depends on the native runtime. When it cannot create a session, `VoiceGateway` (`voice.gateway`) emits `dave_unavailable` with `{ reason = err }` rather than exposing a configuration switch on `Bot`.
+- Recording needs incoming audio and a working Opus decoder. Without a native decoder, `_feed_recording` passes raw Opus payloads to the sink instead of decoded PCM.

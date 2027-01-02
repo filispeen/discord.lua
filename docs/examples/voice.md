@@ -1,6 +1,6 @@
 # Voice
 
-The example joins the invoking user's cached voice channel and then plays a source through FFmpeg.
+This example joins the invoking user's cached voice channel and plays a file or URL through FFmpeg.
 
 ```lua
 local discord = require("discord.lua")
@@ -58,4 +58,4 @@ bot:slash_command("play", {
 bot:run(assert(os.getenv("DISCORD_TOKEN"), "DISCORD_TOKEN is required"))
 ```
 
-`/play` can be issued before the asynchronous voice connection is complete; in that case `play_ffmpeg` returns `false, "Not connected"`. For a production recording flow, wait for `VOICE_CLIENT_CONNECTED` as shown in the [voice guide](../guides/voice.md#recording).
+`/play` can be issued before the asynchronous voice connection is complete; in that case `play_ffmpeg` returns `false, "Not connected"`. Wait for `VOICE_CLIENT_CONNECTED` on `bot.client` when you need to start playback or recording automatically once connected, as shown in the [voice guide](../guides/voice.md#recording).

@@ -111,28 +111,30 @@ return discord.cog("Music", {
 
 ### Option builders (`discord.option`)
 
-`discord.option` provides concise constructors for Discord application command options:
+`discord.option` provides constructors for Discord application command options:
 
 - `option.string(name, description[, opts])` (`min`/`max` map to `min_length`/`max_length`)
 - `option.int` / `option.integer`, `option.number` (`min`/`max` map to `min_value`/`max_value`)
-- `option.bool` / `option.boolean`, `option.user`, `option.channel` (`channel_types`), `option.role`, `option.mentionable`, `option.attachment`
+- `option.bool` / `option.boolean`, `option.user`, `option.channel` (`channel_types`), `option.role`, `option.mentionable`, `option.attachment` (`file_types`, 1 to 10 entries: `"image"`, `"video"`, `"audio"`, or dot-prefixed extensions like `".pdf"`)
 
-`choices` accepts shorthand strings/numbers (`{ "low", "high" }`) or full `{ name, value, name_localizations }` tables.
+`choices` accepts shorthand strings/numbers (`{ "low", "high" }`) or full `{ name, value, name_localizations }` tables. `choices` cannot be combined with `autocomplete = true`.
+
+Cog-level `checks` are merged onto top-level `slash`, `groups`, `commands`, `user_commands`, and `message_commands`. Subcommands and subgroup subcommands inherit their group's checks at dispatch time via `SlashCommandGroup:collect_checks`.
 
 ### Loading, unloading, and hot-reloading cogs
 
 ```lua
 bot:add_cog(my_cog)           -- register a single cog
-bot:load_cogs("./cogs")       -- auto-load all *.lua files (skips _*.lua), supports both discord.cog and { setup = fn }
-bot:reload_cog("Music")       -- hot-reload from disk with atomic rollback if the new file fails
-bot:remove_cog("Music")       -- remove only Music's commands, groups, listeners, components, modals, and stop its tasks
+bot:load_cogs("./cogs")       -- auto-load all *.lua files in sorted order (skips _*.lua); supports discord.cog, Cog.new, and { setup = fn }
+bot:reload_cog("Music")       -- hot-reload from disk (only for cogs loaded via load_cogs) with rollback if the new file fails
+bot:remove_cog("Music")       -- remove only Music's commands, groups, listeners, components, modals, wait_for waits, and stop its tasks
 ```
 
-`remove_cog`, `reload_cog`, and `unload_extension` track resource ownership per cog/extension so unloading one module never removes commands, listeners, views, or tasks owned by sibling cogs or the root bot.
+`remove_cog`, `reload_cog`, and `unload_extension` track resource ownership per cog/extension so unloading one module does not remove commands, listeners, views, `wait_for` cleanups, or tasks owned by sibling cogs or the root bot.
 
 ## Legacy cogs (`Cog.new`)
 
-`discord.Cog.new(name)` remains fully supported. Methods named `command_<name>` become prefix commands and methods named `on_<event>` become Bot listeners.
+`discord.Cog.new(name)` still works. Methods named `command_<name>` become prefix commands and methods named `on_<event>` become Bot listeners.
 
 ```lua
 local discord = require("discord.lua")
@@ -174,11 +176,17 @@ bot:reload_extension("my_extension")
 bot:unload_extension("my_extension")
 ```
 
-If `setup` raises an error, all commands, listeners, interactions, views, and tasks registered by that extension are rolled back and the module is cleared from `package.loaded`.
+If `setup` raises an error, all commands, listeners, interactions, views, `wait_for` cleanups, and tasks registered by that extension are rolled back and the module is cleared from `package.loaded`. `reload_extension` unloads the current extension before loading the replacement, so a failed reload leaves the extension unloaded.
 
 ## Repeating tasks
 
-`discord.tasks` (`lib/ext/tasks.lua`) exports `tasks.loop`. It accepts a callback plus interval options (`seconds`, `minutes`, or `hours`), or an absolute `time` string/table. Returned loops support `start`, `stop`, `cancel`, `change_interval`, lifecycle hooks, and retry exception matchers.
+`discord.tasks` (`lib/ext/tasks.lua`) exports `tasks.loop`. Call it as `tasks.loop(callback, opts)` or curried as `tasks.loop(opts)(callback)`. It accepts interval options (`seconds`, `minutes`, or `hours`) or a local-time `time` string (`"HH:MM[:SS]"`), `{ hour, minute, second }` table, or non-empty list of times.
+
+Returned loops support:
+
+- `start(...)` (runs `before_loop` immediately, schedules the first iteration with delay `0`, and forwards `...` to the callback), `stop()`, `cancel()`, and `change_interval(opts)`.
+- Lifecycle hooks: `before_loop(fn)`, `after_loop(fn)` (receives `was_cancelled`), and `error(fn)`.
+- Retry handling: `reconnect` defaults to `true`, with exponential backoff (`backoff = 1`, `max_backoff = 300`). `add_exception_type(...)` and `clear_exception_types()` accept string substrings, error tables/metatables, or predicate functions; when none are set, any error is retried while `reconnect` is true.
 
 ```lua
 local discord = require("discord.lua")

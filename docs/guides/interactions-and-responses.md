@@ -19,18 +19,19 @@ bot:slash_command("slow", {
 
 | Method | Purpose |
 |---|---|
-| `respond(content, opts)` / `reply(...)` | Initial channel-message response. |
-| `defer()` | Deferred channel-message response. |
+| `respond(content, opts)` / `reply(content, opts)` | Initial channel-message response; `reply` is state-aware (responds initially, edits after defer or sends a followup when switching from ephemeral defer to `ephemeral = false`, and sends a followup once already responded). |
+| `defer([opts])` | Deferred channel-message response (type 5). Accepts `ephemeral`, `flags`, and `with_response`. |
+| `send_modal(modal)` | Opens a modal (type 9). |
 | `edit(content, opts)` | Edit the original interaction response. |
 | `original_response()` / `delete_original_response()` | Fetch or delete the original response. |
 | `send_followup(content, opts)` | Create a follow-up and return a `Message`. |
 | `fetch_followup`, `edit_followup`, `delete_followup` | Manage a follow-up by message ID. |
 
-`opts` may contain `ephemeral`, `embeds`, `components`, and `files` for response methods that accept it. `ephemeral = true` sets the Discord ephemeral flag.
+`opts` may contain `ephemeral`, `flags`, `tts`, `embeds`, `components`, `view`, `files`, `allowed_mentions`, `attachments`, `poll` (on `respond`), and `with_response` (on `respond` and `defer`) for methods that accept them. `ephemeral = true` sets flag `64`; passing a V2 `view` sets flag `32768` when `view:has_v2()` returns `true`.
 
 ## Component responses
 
-A component callback receives `ComponentContext`. Use `update` to replace the message containing the component, `respond` to send another message, or `defer` to acknowledge work.
+A component callback receives `ComponentContext`. Use `update` to replace the message containing the component, `respond` (or state-aware `reply`) to send another message, `defer` to acknowledge work, `edit` to edit the response, `send_followup` for follow-ups, or `send_modal` to open a modal.
 
 ```lua
 bot:interaction("refresh", function(ctx)
@@ -38,8 +39,8 @@ bot:interaction("refresh", function(ctx)
 end)
 ```
 
-`ComponentContext:defer({ with_message = true })` uses a deferred channel-message response; without it, the method uses a deferred message-update response.
+`ComponentContext:defer({ with_message = true })` uses a deferred channel-message response (type 5) and accepts `ephemeral` and `flags`; without `with_message`, it uses a deferred message-update response (type 6).
 
 ## Error handling
 
-Callbacks for application commands are protected by `pcall`; failures are emitted as `application_command_error`. Component callbacks are called directly by the current dispatcher. Register error handlers and make sure every interaction path either responds, updates, or defers.
+Application-command callbacks are protected by `pcall`; failures emit `application_command_error` with `(ctx, err)`. Component, modal, and `Bot:interaction` callbacks run through `event_dispatch.run` inside `pcall`; failures emit `event_error` with `"component_interaction"`, `"modal_submit"`, or `"interaction"` as the first argument and the error as the second. Register error handlers and make sure every interaction path responds, updates, or defers.

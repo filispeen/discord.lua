@@ -4,16 +4,18 @@ Create embeds with `bot:embed(data)` or the underlying `Embed.new(data)` API.
 
 ```lua
 local embed = bot:embed({ title = "Build" })
-    :description("Succeeded")
+    :set_description("Succeeded")
     :with_color(discord.Colour.green())
     :with_field("Duration", "12 seconds", true)
 
 bot:command("build", function(message)
-    message:reply("", { embeds = { embed } })
+    message:reply("", { embeds = { embed:to_dict() } })
 end)
 ```
 
-Embeds are Lua tables when they reach the HTTP layer. Use a list even for one embed: `embeds = { embed }`.
+`SlashCommandContext` and `ComponentContext` call `embed:to_dict()` automatically for `opts.embeds`, whereas `Message:reply` sends the table as-is, so call `embed:to_dict()` there. Always pass a list even for one embed: `embeds = { embed:to_dict() }`.
+
+`Embed.new(data)` defaults `type` to `"rich"`, `color` to `0`, `fields` to `{}`, and `pinned` to `false`. `attachments`, `mentions`, `mention_roles`, and `mention_channels` are left `nil` unless provided in `data`. `Embed:to_dict()` omits `fields` when it is empty.
 
 ## Files
 
