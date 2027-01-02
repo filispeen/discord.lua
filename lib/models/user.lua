@@ -30,32 +30,27 @@ local class = require("../core/class")
 local User = class("User")
 
 function User.new(data)
-    local self = {}
-    setmetatable(self, {
-        __index = User
-    })
-
-    self.id = data.id
-    self.username = data.username
-    self.discriminator = data.discriminator
-    self.avatar = data.avatar
-    self.avatar_asset = data.avatar and require("./asset").from_avatar(data.id, data.avatar) or nil
-    self.bot = data.bot or false
-    self.system = data.system or false
-    self.mfa_enabled = data.mfa_enabled or false
-    self.locale = data.locale or "en-US"
-    self.verified = data.verified or false
-    self.email = data.email or nil
-    self.flags = data.flags or 0
-    self.premium_type = data.premium_type or 0
-    self.global_name = data.global_name
-    self.accent_color = data.accent_color
-    self.banner = data.banner
-    self.banner_asset = data.banner and require("./asset").from_icon(data.id, data.banner, "banners") or nil
-    self.primary_guild = data.primary_guild and require("./primary_guild").new(data.primary_guild) or nil
-    self.collectibles = data.collectibles and require("./collectibles").Collectibles.new(data.collectibles) or nil
-
-    return self
+    return setmetatable({
+        id = data.id,
+        username = data.username,
+        discriminator = data.discriminator,
+        avatar = data.avatar,
+        avatar_asset = data.avatar and require("./asset").from_avatar(data.id, data.avatar) or nil,
+        bot = data.bot or false,
+        system = data.system or false,
+        mfa_enabled = data.mfa_enabled or false,
+        locale = data.locale or "en-US",
+        verified = data.verified or false,
+        email = data.email or nil,
+        flags = data.flags or 0,
+        premium_type = data.premium_type or 0,
+        global_name = data.global_name,
+        accent_color = data.accent_color,
+        banner = data.banner,
+        banner_asset = data.banner and require("./asset").from_icon(data.id, data.banner, "banners") or nil,
+        primary_guild = data.primary_guild and require("./primary_guild").new(data.primary_guild) or nil,
+        collectibles = data.collectibles and require("./collectibles").Collectibles.new(data.collectibles) or nil,
+    }, User)
 end
 
 -- Get display username (with discriminator if applicable)

@@ -182,4 +182,23 @@ describe("Embed", function()
         assert.equals("Test Description", embed.description)
         assert.equals(0xFF0000, embed.color)
     end)
+
+    it("to_json round-trips core embed fields", function()
+        local json = require("./core/json_compat")
+        local embed = Embed.new({
+            title = "JSON Title",
+            description = "JSON Description",
+            color = 0x5865F2,
+        })
+        embed:with_field("Name", "Value", true)
+
+        local decoded = json.decode(embed:to_json())
+        assert.equals("JSON Title", decoded.title)
+        assert.equals("JSON Description", decoded.description)
+        assert.equals(0x5865F2, decoded.color)
+        assert.equals(1, #decoded.fields)
+        assert.equals("Name", decoded.fields[1].name)
+        assert.equals("Value", decoded.fields[1].value)
+        assert.is_true(decoded.fields[1].inline)
+    end)
 end)

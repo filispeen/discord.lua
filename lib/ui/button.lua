@@ -49,93 +49,112 @@ local function normalize_emoji(emoji)
     return emoji
 end
 
+local EMPTY_OPTS = {}
+
 local Button = class("Button", Item)
 
 function Button.new(opts)
-    opts = opts or {}
-    local self = setmetatable(Item.new("button"), Button)
+    opts = opts or EMPTY_OPTS
 
     local style = opts.style or "secondary"
     if not VALID_STYLES[style] then
         error("invalid button style: " .. tostring(style))
     end
 
-    if opts.label ~= nil and #tostring(opts.label) > 80 then
+    local label = opts.label
+    if label ~= nil and (type(label) == "string" and #label or #tostring(label)) > 80 then
         error("label must be 80 characters or fewer")
     end
 
-    if opts.custom_id ~= nil and #tostring(opts.custom_id) > 100 then
+    local custom_id = opts.custom_id
+    if custom_id ~= nil and (type(custom_id) == "string" and #custom_id or #tostring(custom_id)) > 100 then
         error("custom_id must be 100 characters or fewer")
     end
 
-    if opts.custom_id ~= nil and opts.url ~= nil then
+    local url = opts.url
+    if custom_id ~= nil and url ~= nil then
         error("cannot mix both url and custom_id with Button")
     end
 
-    if opts.sku_id ~= nil then
+    local sku_id = opts.sku_id
+    if sku_id ~= nil then
         style = "premium"
-    elseif opts.url ~= nil then
+    elseif url ~= nil then
         style = "link"
     end
 
-    if style == "link" and opts.url == nil then
+    if style == "link" and url == nil then
         error("url is required when style is link")
     end
 
-    if style == "premium" and opts.sku_id == nil then
+    if style == "premium" and sku_id == nil then
         error("sku_id is required when style is premium")
     end
 
-    if style ~= "link" and style ~= "premium" and opts.custom_id == nil then
+    if style ~= "link" and style ~= "premium" and custom_id == nil then
         error("custom_id is required unless style is link or premium")
     end
 
-    self.style = style
-    self.label = opts.label
-    self.custom_id = opts.custom_id
-    self.url = opts.url
-    self.sku_id = opts.sku_id
-    self.emoji = opts.emoji
-    self.id = opts.id
-    self.disabled = opts.disabled or false
-    self.callback = opts.callback
-    self.width = 1
-    self:set_row(opts.row)
+    local row = opts.row
+    if row ~= nil and (type(row) ~= "number" or row ~= row or row % 1 ~= 0 or row < 0 or row > 4) then
+        error("row must be between 0 and 4")
+    end
 
-    return self
+    return setmetatable({
+        type = "button",
+        row = row,
+        view = nil,
+        style = style,
+        label = label,
+        custom_id = custom_id,
+        url = url,
+        sku_id = sku_id,
+        emoji = opts.emoji,
+        id = opts.id,
+        disabled = opts.disabled or false,
+        callback = opts.callback,
+        width = 1,
+    }, Button)
 end
 
 function Button:to_component()
-    local component = {
+    local style = self.style
+    if style == "premium" then
+        return {
+            type = 2,
+            style = STYLE_TO_INT[style],
+            disabled = self.disabled,
+            id = self.id,
+            sku_id = self.sku_id,
+        }
+    end
+
+    local emoji = self.emoji
+    if emoji ~= nil then
+        emoji = normalize_emoji(emoji)
+    end
+
+    if style == "link" then
+        return {
+            type = 2,
+            style = STYLE_TO_INT[style],
+            disabled = self.disabled,
+            id = self.id,
+            label = self.label,
+            emoji = emoji,
+            url = self.url,
+        }
+    end
+
+    return {
         type = 2,
-        style = STYLE_TO_INT[self.style],
+        style = STYLE_TO_INT[style],
         disabled = self.disabled,
+        id = self.id,
+        label = self.label,
+        emoji = emoji,
+        custom_id = self.custom_id,
     }
-
-    if self.id ~= nil then
-        component.id = self.id
-    end
-
-    if self.style == "premium" then
-        component.sku_id = self.sku_id
-        return component
-    end
-
-    if self.label ~= nil then
-        component.label = self.label
-    end
-
-    if self.emoji ~= nil then
-        component.emoji = normalize_emoji(self.emoji)
-    end
-
-    if self.style == "link" then
-        component.url = self.url
-    else
-        component.custom_id = self.custom_id
-    end
-
-    return component
 end
 
 return Button

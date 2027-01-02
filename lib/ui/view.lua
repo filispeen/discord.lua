@@ -35,42 +35,54 @@ local MAX_ROWS = 5
 
 local View = class("View")
 
+local function is_valid_row(row)
+    return type(row) == "number" and row == row and row % 1 == 0 and row >= 0 and row < MAX_ROWS
+end
+
 function View.new(opts)
-    opts = opts or {}
-    local self = setmetatable({}, View)
-    self.items = {}
-    self.timeout_ms = opts.timeout
-    self.stopped = false
-    self.on_timeout = nil
-    self._timer_handle = nil
-    return self
+    return setmetatable({
+        items = {},
+        timeout_ms = opts and opts.timeout or nil,
+        stopped = false,
+        on_timeout = nil,
+        _timer_handle = nil,
+    }, View)
 end
 
 local function next_free_row(self, item)
-    local weights = {}
-    for i = 0, MAX_ROWS - 1 do
-        weights[i] = 0
-    end
-
-    for _, existing in ipairs(self.items) do
-        if not existing.v2 and existing.type ~= "action_row" and existing.row ~= nil then
-            weights[existing.row] = weights[existing.row] + (existing.width or 1)
+    local w0, w1, w2, w3, w4 = 0, 0, 0, 0, 0
+    local items = self.items
+    for i = 1, #items do
+        local existing = items[i]
+        if not existing.v2 and existing.type ~= "action_row" then
+            local r = existing.row
+            local w = existing.width or 1
+            if r == 0 then
+                w0 = w0 + w
+            elseif r == 1 then
+                w1 = w1 + w
+            elseif r == 2 then
+                w2 = w2 + w
+            elseif r == 3 then
+                w3 = w3 + w
+            elseif r == 4 then
+                w4 = w4 + w
+            end
         end
     end
 
     local width = (item and item.width) or 1
-    for i = 0, MAX_ROWS - 1 do
-        if weights[i] + width <= 5 then
-            return i
-        end
-    end
-
+    if w0 + width <= 5 then return 0 end
+    if w1 + width <= 5 then return 1 end
+    if w2 + width <= 5 then return 2 end
+    if w3 + width <= 5 then return 3 end
+    if w4 + width <= 5 then return 4 end
     return nil
 end
 
 function View:add(item)
     if not item.v2 and item.type ~= "action_row" then
-        if item.row ~= nil and (item.row < 0 or item.row >= MAX_ROWS) then
+        if item.row ~= nil and not is_valid_row(item.row) then
             error("row must be between 0 and 4")
         end
         if item.row == nil then
@@ -83,7 +95,8 @@ function View:add(item)
     end
 
     item.view = self
-    table.insert(self.items, item)
+    local items = self.items
+    items[#items + 1] = item
     return self
 end
 
@@ -197,20 +210,30 @@ function View:timeout(ms)
 end
 
 function View:to_components()
-    local rows, components = {}, {}
-    for i = 0, MAX_ROWS - 1 do rows[i] = {} end
+    local rows = {}
+    local components = {}
+    local items = self.items
 
-    for _, item in ipairs(self.items) do
+    for i = 1, #items do
+        local item = items[i]
         if item.type == "action_row" or item.v2 then
             components[#components + 1] = item:to_component()
         else
-            local row_index = item.row or 0
-            table.insert(rows[row_index], item:to_component())
+            local row_idx = (item.row or 0) + 1
+            local row = rows[row_idx]
+            if not row then
+                row = {}
+                rows[row_idx] = row
+            end
+            row[#row + 1] = item:to_component()
         end
     end
 
-    for i = 0, MAX_ROWS - 1 do
-        if #rows[i] > 0 then components[#components + 1] = { type = 1, components = rows[i] } end
+    for i = 1, MAX_ROWS do
+        local row = rows[i]
+        if row then
+            components[#components + 1] = { type = 1, components = row }
+        end
     end
 
     return components

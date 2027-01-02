@@ -9,6 +9,9 @@ local event_dispatch = require("../core/event_dispatch")
 local enums = require("../core/enums")
 local Cog = require("./cog")
 local unpack = rawget(table, "unpack") or unpack
+local string_byte = string.byte
+local string_sub = string.sub
+local string_find = string.find
 
 local Bot = class('Bot')
 
@@ -124,6 +127,32 @@ local function bot_index(instance, key)
     return Bot[key]
 end
 
+local function invoke_command(self, name, func, message)
+    local ctx = self:get_context(message)
+    if not self:run_checks(name, ctx) then
+        return
+    end
+    func(ctx)
+end
+
+local function recompute_command_flags(self)
+    local has_multiword = false
+    local has_custom = false
+    local default_prefix = self.prefix
+    for cmd_name in pairs(self.commands) do
+        if type(cmd_name) == "string" and string_find(cmd_name, "%s") then
+            has_multiword = true
+        end
+        local p = self.prefixes[cmd_name]
+        if p ~= nil and p ~= "" and p ~= default_prefix then
+            has_custom = true
+        end
+    end
+    self._has_multiword_commands = has_multiword
+    self._has_custom_prefixes = has_custom
+    self._prefix_snapshot = default_prefix
+end
+
 function Bot.new(intents, ratelimiter)
     local opts = nil
     if type(intents) == "table" then
@@ -157,6 +186,8 @@ function Bot.new(intents, ratelimiter)
     self.http = nil
     self.prefixes = {}
     self.prefix = "!"
+    self._has_multiword_commands = false
+    self._has_custom_prefixes = false
     self.application_commands = {}
     self.command_tree = CommandTree.new(nil)
     self.components = {}
@@ -194,6 +225,7 @@ function Bot.new(intents, ratelimiter)
         if opts.status ~= nil then self.status = opts.status end
         if opts.activity ~= nil then self.activity = opts.activity end
     end
+    self._prefix_snapshot = self.prefix
     return self
 end
 
@@ -264,7 +296,13 @@ function Bot:register_command(name, func, prefix, description, checks)
         self.commands[name] = func
         self.prefixes[name] = prefix
         self.command_descriptions[name] = description or ""
-        self.command_checks[name] = checks or {}
+        self.command_checks[name] = checks
+        if type(name) == "string" and string_find(name, "%s") then
+            self._has_multiword_commands = true
+        end
+        if prefix ~= nil and prefix ~= "" and (prefix ~= self.prefix or prefix ~= self._prefix_snapshot) then
+            self._has_custom_prefixes = true
+        end
         local owner = self:_current_owner()
         if owner then
             self._command_owners[name] = owner
@@ -463,6 +501,7 @@ function Bot:unregister_command(name)
     self.command_descriptions[name] = nil
     self.command_checks[name] = nil
     self._command_owners[name] = nil
+    recompute_command_flags(self)
 end
 
 -- Runs every registered check for a command against ctx, in order.
@@ -508,6 +547,9 @@ function Bot:get_context(message, cls)
         __newindex = message,
     })
 end
+
+local default_run_checks = Bot.run_checks
+local default_get_context = Bot.get_context
 
 -- Builds the context passed to application (slash/context menu) command
 -- callbacks, mirrors pycord's Bot.get_application_context(interaction,
@@ -1683,21 +1725,43 @@ end
 -- Tries a two word "group sub" match first (for Bot:bridge_group subcommands,
 -- registered as "group sub"), falling back to a single word match.
 function Bot:dispatch_message(message, async)
-    if message.author and message.author.bot then
+    local author = message.author
+    if author and author.bot then
         return false
     end
 
-    if type(message.content) ~= "string" then
+    local content = message.content
+    if type(content) ~= "string" then
         return false
     end
 
+    local prefix = self.prefix
+    local len = #content
+    local plen = #prefix
+    local start_idx
     local rest
-    if message.content:sub(1, #self.prefix) == self.prefix then
-        rest = message.content:sub(#self.prefix + 1)
+
+    local matched_default
+    if plen == 1 then
+        matched_default = len >= 1 and string_byte(content, 1) == string_byte(prefix, 1)
+    elseif plen == 0 then
+        matched_default = true
     else
+        matched_default = len >= plen and string_sub(content, 1, plen) == prefix
+    end
+
+    if matched_default then
+        if len == plen then
+            return false
+        end
+        start_idx = plen + 1
+    else
+        if not self._has_custom_prefixes and self._prefix_snapshot == prefix then
+            return false
+        end
         for cmd_name, custom_prefix in pairs(self.prefixes or {}) do
-            if custom_prefix and custom_prefix ~= "" and message.content:sub(1, #custom_prefix) == custom_prefix then
-                local after = message.content:sub(#custom_prefix + 1)
+            if custom_prefix and custom_prefix ~= "" and string_sub(content, 1, #custom_prefix) == custom_prefix then
+                local after = string_sub(content, #custom_prefix + 1)
                 local two = after:match("^(%S+%s+%S+)")
                 local one = after:match("^(%S+)")
                 if two == cmd_name or one == cmd_name then
@@ -1710,44 +1774,68 @@ function Bot:dispatch_message(message, async)
             return false
         end
     end
-    local first, second = rest:match("^(%S+)%s+(%S+)")
+
+    local commands = self.commands
     local name
-
-    if first and second and self.commands[first .. " " .. second] then
-        name = first .. " " .. second
+    if start_idx ~= nil and not self._has_multiword_commands then
+        local b = string_byte(content, start_idx)
+        if b == 32 or (b >= 9 and b <= 13) then
+            return false
+        end
+        local i = start_idx + 1
+        while i <= len do
+            local c = string_byte(content, i)
+            if c == 32 or (c >= 9 and c <= 13) then
+                break
+            end
+            i = i + 1
+        end
+        name = string_sub(content, start_idx, i - 1)
     else
-        name = rest:match("^(%S+)")
+        rest = rest or string_sub(content, start_idx)
+        local first, second = rest:match("^(%S+)%s+(%S+)")
+        if first and second and commands[first .. " " .. second] then
+            name = first .. " " .. second
+        else
+            name = rest:match("^(%S+)")
+        end
+        if not name then
+            return false
+        end
     end
 
-    if not name then
-        return false
-    end
-
-    local func = self.commands[name]
+    local func = commands[name]
     if not func then
         return false
     end
 
+    local checks = self.command_checks[name]
+    local fast_invoke = not self.context_class
+        and (not checks or #checks == 0)
+        and self.get_context == default_get_context
+        and self.run_checks == default_run_checks
+
     if async then
-        event_dispatch.run0(function()
-            local ctx = self:get_context(message)
-            if not self:run_checks(name, ctx) then
-                return
-            end
-            func(ctx)
-        end, function(err)
-            self:emit("command_error", message, err)
-        end)
+        if fast_invoke then
+            event_dispatch.run1(func, message, function(err)
+                self:emit("command_error", message, err)
+            end)
+        else
+            event_dispatch.run0(function()
+                invoke_command(self, name, func, message)
+            end, function(err)
+                self:emit("command_error", message, err)
+            end)
+        end
         return true
     end
 
-    local ok, err = pcall(function()
-        local ctx = self:get_context(message)
-        if not self:run_checks(name, ctx) then
-            return
-        end
-        func(ctx)
-    end)
+    local ok, err
+    if fast_invoke then
+        ok, err = pcall(func, message)
+    else
+        ok, err = pcall(invoke_command, self, name, func, message)
+    end
 
     if not ok then
         self:emit("command_error", message, err)

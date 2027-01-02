@@ -6,9 +6,7 @@ function Colour.new(value)
     if type(value) ~= "number" or value % 1 ~= 0 or value < 0 or value > 0xFFFFFF then
         error("Colour value must be an integer from 0 through 0xFFFFFF", 0)
     end
-    local self = { value = value }
-    setmetatable(self, { __index = Colour })
-    return self
+    return setmetatable({ value = value }, Colour)
 end
 
 function Colour.from_rgb(r, g, b)
