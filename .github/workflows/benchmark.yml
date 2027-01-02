@@ -83,20 +83,35 @@ jobs:
           cache: 'pip'
           cache-dependency-path: 'benchmarks/python/requirements.txt'
 
+      - name: Resolve target flags
+        id: targets
+        env:
+          INPUT_TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import os, sys
+          sys.path.insert(0, "benchmarks")
+          from run import ALL_TARGETS, expand_targets
+          selected = set(expand_targets(os.environ["INPUT_TARGETS"]))
+          for target in ALL_TARGETS:
+              print(f"{target}={str(target in selected).lower()}")
+          ' >> "$GITHUB_OUTPUT"
+
       - name: Set up Node.js
-        if: contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',js,')
+        if: steps.targets.outputs.js == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '22'
 
       - name: Set up Luvit & pinned dependencies
-        if: contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',lua,') || contains(format(',{0},', inputs.targets), ',discordia,')
+        if: steps.targets.outputs.lua == 'true' || steps.targets.outputs.discordia == 'true'
         uses: ./.github/actions/setup-luvit
         with:
-          install-deps: ${{ (contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',lua,')) && 'true' || 'false' }}
+          install-deps: ${{ steps.targets.outputs.lua }}
 
       - name: Install discord.py
-        if: contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',python,')
+        if: steps.targets.outputs.python == 'true'
         run: |
           set -euo pipefail
           python3 -m venv benchmarks/python/.venv
@@ -104,20 +119,20 @@ jobs:
           benchmarks/python/.venv/bin/pip install -r benchmarks/python/requirements.txt
 
       - name: Install discord.js
-        if: contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',js,')
+        if: steps.targets.outputs.js == 'true'
         run: |
           set -euo pipefail
           npm --prefix benchmarks/js install --no-audit --no-fund
 
       - name: Cache Discordia deps
-        if: contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',discordia,')
+        if: steps.targets.outputs.discordia == 'true'
         uses: actions/cache@v6
         with:
           path: benchmarks/discordia/deps
           key: discordia-deps-${{ runner.os }}-${{ hashFiles('benchmarks/discordia/package.lua') }}
 
       - name: Install Discordia
-        if: contains(inputs.targets, 'all') || contains(format(',{0},', inputs.targets), ',discordia,')
+        if: steps.targets.outputs.discordia == 'true'
         working-directory: benchmarks/discordia
         run: |
           set -euo pipefail
