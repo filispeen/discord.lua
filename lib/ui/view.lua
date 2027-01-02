@@ -35,33 +35,43 @@ local MAX_ROWS = 5
 
 local View = class("View")
 
+local function is_valid_row(row)
+    return type(row) == "number" and row == row and row % 1 == 0 and row >= 0 and row < MAX_ROWS
+end
+
+local function recompute_row_weights(self)
+    local weights = { 0, 0, 0, 0, 0 }
+    local items = self.items
+    for i = 1, #items do
+        local existing = items[i]
+        if not existing.v2 and existing.type ~= "action_row" and is_valid_row(existing.row) then
+            local idx = existing.row + 1
+            weights[idx] = weights[idx] + (existing.width or 1)
+        end
+    end
+    self._row_weights = weights
+    self._weights_dirty = false
+    return weights
+end
+
 function View.new(opts)
-    opts = opts or {}
-    local self = setmetatable({}, View)
-    self.items = {}
-    self.timeout_ms = opts.timeout
-    self.stopped = false
-    self.on_timeout = nil
-    self._timer_handle = nil
-    return self
+    return setmetatable({
+        items = {},
+        _row_weights = { 0, 0, 0, 0, 0 },
+        _weights_dirty = false,
+        timeout_ms = opts and opts.timeout or nil,
+        stopped = false,
+        on_timeout = nil,
+        _timer_handle = nil,
+    }, View)
 end
 
 local function next_free_row(self, item)
-    local weights = {}
-    for i = 0, MAX_ROWS - 1 do
-        weights[i] = 0
-    end
-
-    for _, existing in ipairs(self.items) do
-        if not existing.v2 and existing.type ~= "action_row" and existing.row ~= nil then
-            weights[existing.row] = weights[existing.row] + (existing.width or 1)
-        end
-    end
-
+    local weights = self._weights_dirty and recompute_row_weights(self) or self._row_weights
     local width = (item and item.width) or 1
-    for i = 0, MAX_ROWS - 1 do
+    for i = 1, MAX_ROWS do
         if weights[i] + width <= 5 then
-            return i
+            return i - 1
         end
     end
 
@@ -70,7 +80,7 @@ end
 
 function View:add(item)
     if not item.v2 and item.type ~= "action_row" then
-        if item.row ~= nil and (item.row < 0 or item.row >= MAX_ROWS) then
+        if item.row ~= nil and not is_valid_row(item.row) then
             error("row must be between 0 and 4")
         end
         if item.row == nil then
@@ -80,10 +90,14 @@ function View:add(item)
             end
             item.row = row
         end
+        local weights = self._weights_dirty and recompute_row_weights(self) or self._row_weights
+        local idx = item.row + 1
+        weights[idx] = weights[idx] + (item.width or 1)
     end
 
     item.view = self
-    table.insert(self.items, item)
+    local items = self.items
+    items[#items + 1] = item
     return self
 end
 
@@ -96,6 +110,9 @@ function View:remove(item_or_custom_id)
     for i, item in ipairs(self.items) do
         if item == item_or_custom_id or item.custom_id == target_id then
             table.remove(self.items, i)
+            if not item.v2 and item.type ~= "action_row" then
+                self._weights_dirty = true
+            end
             return self
         end
     end
@@ -188,6 +205,8 @@ end
 
 function View:clear()
     self.items = {}
+    self._row_weights = { 0, 0, 0, 0, 0 }
+    self._weights_dirty = false
     return self
 end
 
@@ -197,20 +216,30 @@ function View:timeout(ms)
 end
 
 function View:to_components()
-    local rows, components = {}, {}
-    for i = 0, MAX_ROWS - 1 do rows[i] = {} end
+    local rows = {}
+    local components = {}
+    local items = self.items
 
-    for _, item in ipairs(self.items) do
+    for i = 1, #items do
+        local item = items[i]
         if item.type == "action_row" or item.v2 then
             components[#components + 1] = item:to_component()
         else
-            local row_index = item.row or 0
-            table.insert(rows[row_index], item:to_component())
+            local row_idx = (item.row or 0) + 1
+            local row = rows[row_idx]
+            if not row then
+                row = {}
+                rows[row_idx] = row
+            end
+            row[#row + 1] = item:to_component()
         end
     end
 
-    for i = 0, MAX_ROWS - 1 do
-        if #rows[i] > 0 then components[#components + 1] = { type = 1, components = rows[i] } end
+    for i = 1, MAX_ROWS do
+        local row = rows[i]
+        if row then
+            components[#components + 1] = { type = 1, components = row }
+        end
     end
 
     return components

@@ -2,37 +2,39 @@
 -- Embed model for Discord API
 
 local class = require("../core/class")
+local Colour = require("./colour").Colour
+local json_compat = require("../core/json_compat")
+
+local EMPTY_DATA = {}
 
 -- Embed class
 local Embed = class("Embed")
 
 function Embed.new(data)
-    data = data or {}
-    local self = {}
-    setmetatable(self, { __index = Embed })
-
-    self.title = data.title
-    self.type = data.type or "rich"
-    self.url = data.url
-    self.description = data.description
-    self.color = data.color or 0
-    self.colour = require("./colour").Colour.new(self.color)
-    self.timestamp = data.timestamp
-    self.footer = data.footer
-    self.image = data.image
-    self.thumbnail = data.thumbnail
-    self.author = data.author
-    self.fields = data.fields or {}
-    self.provider = data.provider
-    self.video = data.video
-    self.attachments = data.attachments or {}
-    self.mentions = data.mentions or {}
-    self.mention_roles = data.mention_roles or {}
-    self.mention_channels = data.mention_channels or {}
-    self.pinned = data.pinned or false
-    self.webhook_id = data.webhook_id
-
-    return self
+    data = data or EMPTY_DATA
+    local color = data.color or 0
+    return setmetatable({
+        title = data.title,
+        type = data.type or "rich",
+        url = data.url,
+        description = data.description,
+        color = color,
+        colour = Colour.new(color),
+        timestamp = data.timestamp,
+        footer = data.footer,
+        image = data.image,
+        thumbnail = data.thumbnail,
+        author = data.author,
+        fields = data.fields or {},
+        provider = data.provider,
+        video = data.video,
+        attachments = data.attachments,
+        mentions = data.mentions,
+        mention_roles = data.mention_roles,
+        mention_channels = data.mention_channels,
+        pinned = data.pinned or false,
+        webhook_id = data.webhook_id,
+    }, Embed)
 end
 
 local function colour_value(value)
@@ -81,7 +83,8 @@ function Embed.with_timestamp(self)
 end
 
 function Embed.with_field(self, name, value, inline)
-    table.insert(self.fields, {name = name, value = value, inline = inline or false})
+    local fields = self.fields
+    fields[#fields + 1] = { name = name, value = value, inline = inline or false }
     return self
 end
 
@@ -94,7 +97,7 @@ end
 
 function Embed.with_color(self, color)
     self.color = colour_value(color)
-    self.colour = require("./colour").Colour.new(self.color)
+    self.colour = Colour.new(self.color)
     return self
 end
 
@@ -133,13 +136,12 @@ function Embed.to_dict(self)
 end
 
 function Embed.to_json(self)
-    local json = require("../core/json_compat")
-    return json.encode(self:to_dict())
+    return json_compat.encode(self:to_dict())
 end
 
 -- Create a new embed (factory function)
 function Embed.create()
-    return Embed.new({})
+    return Embed.new()
 end
 
 return Embed

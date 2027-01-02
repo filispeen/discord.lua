@@ -1012,6 +1012,75 @@ describe("Bot", function()
         end)
     end)
 
+    describe("Bot:dispatch_message fast path", function()
+        it("handles multiword register, dispatch, and unregister cleanly", function()
+            local bot = Bot.new({ prefix = "!" })
+            local hits = {}
+
+            bot:register_command("group sub", function() hits[#hits + 1] = "group sub" end, "!")
+            bot:register_command("group", function() hits[#hits + 1] = "group" end, "!")
+
+            assert.is_true(bot:dispatch_message({ content = "!group sub arg" }))
+            assert.same({ "group sub" }, hits)
+
+            bot:unregister_command("group sub")
+            hits = {}
+            assert.is_true(bot:dispatch_message({ content = "!group sub arg" }))
+            assert.same({ "group" }, hits)
+        end)
+
+        it("dispatches custom prefix commands and rejects whitespace immediately after prefix", function()
+            local bot = Bot.new({ prefix = "!" })
+            local hits = {}
+
+            bot:register_command("ping", function() hits[#hits + 1] = "ping" end, "!")
+            bot:register_command("alt", function() hits[#hits + 1] = "alt" end, "?")
+
+            assert.is_false(bot:dispatch_message({ content = "! ping" }))
+            assert.is_false(bot:dispatch_message({ content = "!" }))
+            assert.is_true(bot:dispatch_message({ content = "?alt" }))
+            assert.same({ "alt" }, hits)
+        end)
+
+        it("keeps dispatching commands registered under previous prefix after bot.prefix mutation", function()
+            local bot = Bot.new({ prefix = "!" })
+            local hits = 0
+
+            bot:command("ping", function() hits = hits + 1 end)
+            bot.prefix = "$"
+
+            assert.is_true(bot:dispatch_message({ content = "!ping" }))
+            assert.equals(1, hits)
+        end)
+
+        it("respects Bot-level run_checks/get_context overrides and post-registration checks mutation", function()
+            local bot = Bot.new({ prefix = "!" })
+            local checks = {}
+            local hits = 0
+
+            bot:register_command("guarded", function() hits = hits + 1 end, "!", "", checks)
+            assert.is_true(bot:dispatch_message({ content = "!guarded" }))
+            assert.equals(1, hits)
+
+            checks[#checks + 1] = { func = function() return false end }
+            assert.is_true(bot:dispatch_message({ content = "!guarded" }))
+            assert.equals(1, hits)
+
+            local orig_run_checks = Bot.run_checks
+            local hook_called = false
+            Bot.run_checks = function(self, name, ctx)
+                hook_called = true
+                return orig_run_checks(self, name, ctx)
+            end
+            local ok, err = pcall(function()
+                bot:dispatch_message({ content = "!guarded" })
+            end)
+            Bot.run_checks = orig_run_checks
+            assert.is_true(ok, err)
+            assert.is_true(hook_called)
+        end)
+    end)
+
     describe("Bot:get_application_context", function()
         it("returns a standard SlashCommandContext when no application_context_class is set", function()
             local bot = Bot.new()

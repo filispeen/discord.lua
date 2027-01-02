@@ -29,18 +29,20 @@ local TYPE_NUMBERS = {
     channel = 8,
 }
 
+local EMPTY_OPTS = {}
+
 local Select = class("Select", Item)
 
 function Select.new(opts)
-    opts = opts or {}
-    local self = setmetatable(Item.new("select"), Select)
+    opts = opts or EMPTY_OPTS
 
     local select_type = opts.select_type or "string"
     if not TYPE_NUMBERS[select_type] then
         error("invalid select type: " .. tostring(select_type))
     end
 
-    if opts.custom_id ~= nil and #tostring(opts.custom_id) > 100 then
+    local custom_id = opts.custom_id
+    if custom_id ~= nil and (type(custom_id) == "string" and #custom_id or #tostring(custom_id)) > 100 then
         error("custom_id must be 100 characters or fewer")
     end
 
@@ -55,22 +57,29 @@ function Select.new(opts)
         error("max_values must be between 1 and 25")
     end
 
-    self.select_type = select_type
-    self.custom_id = opts.custom_id or ("select_" .. tostring(math.random(1, 1e9)))
-    self.placeholder = opts.placeholder
-    self.min_values = min_values
-    self.max_values = max_values
-    self.options = opts.options or {}
-    self.channel_types = opts.channel_types
-    self.default_values = opts.default_values
-    self.required = opts.required
-    self.id = opts.id
-    self.disabled = opts.disabled or false
-    self.callback = opts.callback
-    self.width = 5
-    self:set_row(opts.row)
+    local row = opts.row
+    if row ~= nil and (type(row) ~= "number" or row ~= row or row % 1 ~= 0 or row < 0 or row > 4) then
+        error("row must be between 0 and 4")
+    end
 
-    return self
+    return setmetatable({
+        type = "select",
+        row = row,
+        view = nil,
+        select_type = select_type,
+        custom_id = custom_id or ("select_" .. tostring(math.random(1, 1e9))),
+        placeholder = opts.placeholder,
+        min_values = min_values,
+        max_values = max_values,
+        options = opts.options or {},
+        channel_types = opts.channel_types,
+        default_values = opts.default_values,
+        required = opts.required,
+        id = opts.id,
+        disabled = opts.disabled or false,
+        callback = opts.callback,
+        width = 5,
+    }, Select)
 end
 
 function Select:add_option(option)
@@ -78,48 +87,31 @@ function Select:add_option(option)
         error("add_option is only valid for string selects")
     end
 
-    if #self.options >= 25 then
+    local options = self.options
+    local n = #options
+    if n >= 25 then
         error("select menus can only hold 25 options")
     end
 
-    table.insert(self.options, option)
+    options[n + 1] = option
     return self
 end
 
 function Select:to_component()
-    local component = {
-        type = TYPE_NUMBERS[self.select_type],
+    local select_type = self.select_type
+    return {
+        type = TYPE_NUMBERS[select_type],
         custom_id = self.custom_id,
         min_values = self.min_values,
         max_values = self.max_values,
         disabled = self.disabled,
+        placeholder = self.placeholder,
+        options = select_type == "string" and self.options or nil,
+        channel_types = select_type == "channel" and self.channel_types or nil,
+        default_values = self.default_values,
+        required = self.required,
+        id = self.id,
     }
-
-    if self.placeholder ~= nil then
-        component.placeholder = self.placeholder
-    end
-
-    if self.select_type == "string" then
-        component.options = self.options
-    end
-
-    if self.select_type == "channel" and self.channel_types ~= nil then
-        component.channel_types = self.channel_types
-    end
-
-    if self.default_values ~= nil then
-        component.default_values = self.default_values
-    end
-
-    if self.required ~= nil then
-        component.required = self.required
-    end
-
-    if self.id ~= nil then
-        component.id = self.id
-    end
-
-    return component
 end
 
 return Select

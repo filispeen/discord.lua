@@ -28,10 +28,13 @@ function Item.new(kind)
 end
 
 function Item:set_row(row)
-    if row ~= nil and (row < 0 or row > 4) then
+    if row ~= nil and (type(row) ~= "number" or row ~= row or row % 1 ~= 0 or row < 0 or row > 4) then
         error("row must be between 0 and 4")
     end
     self.row = row
+    if self.view then
+        self.view._weights_dirty = true
+    end
     return self
 end
 
