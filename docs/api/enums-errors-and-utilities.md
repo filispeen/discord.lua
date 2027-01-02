@@ -24,14 +24,27 @@ Slash option constants: `SUB_COMMAND`, `SUB_COMMAND_GROUP`, `STRING`, `INTEGER`,
 
 Activity constants: `PLAYING`, `STREAMING`, `LISTENING`, `WATCHING`, `CUSTOM`, and `COMPETING`.
 
+### Other enum tables
+
+`discord.enums` also defines `CHANNEL_TYPE`, `APPLICATION_INTEGRATION_TYPE`, `INTERACTION_CONTEXT`, `COMPONENT_TYPE`, `THUMBNAIL_SIZE`, `MENU_ACTION_ITEM_STYLE`, `SEARCH_SORT_BY` (`TIMESTAMP`, `RELEVANCE`), `SEARCH_SORT_ORDER` (`ASC`, `DESC`), and `PRIVILEGED_INTENTS`.
+
 ## Errors
 
-`lib/core/errors.lua` defines library exception objects, including `TimeoutError`. `lib/commands/cooldown.lua` defines `CommandOnCooldown.new(retry_after)`, whose `retry_after` property is seconds and whose string form includes the retry duration.
+`lib/core/errors.lua` defines `DiscordException`, `HTTPException`, `RateLimited`, `GatewayError`, `NotFound`, `Forbidden`, and `TimeoutError`. `lib/commands/cooldown.lua` defines `CommandOnCooldown.new(retry_after)` (subclassing `DiscordException`), whose `retry_after` property is seconds and whose string form includes the retry duration.
 
 The code raises Lua errors rather than returning a uniform result object for many invalid states. Use `pcall` at integration boundaries, and use Bot command-error events for dispatched callbacks.
 
+## JSON
+
+`lib/core/json_compat.lua` delegates to `lib/core/fast_json.lua`, a pure-Lua byte-indexed encoder and decoder that optionally uses LuaJIT's `string.buffer` when available (borrowing and returning the buffer so reentrant `__tojson` calls and concurrent coroutines stay isolated).
+
+- Re-exports the exact `null` sentinel from luvit's `json` (or `dkjson` fallback), preserving identity checks against `require("json").null`.
+- Delegates `encode(value, state)` calls with a non-nil `state` to the underlying `json`/`dkjson` encoder for option compatibility.
+- Caps nesting depth at `512` and honors `__tojson` metamethods.
+- Caveat: `decode()` returns plain Lua tables without attaching `__jsontype` metatables, so `decode("{}")` round-trips through `encode()` as `"[]"`.
+
 ## Tasks
 
-`tasks.loop(callback, opts)` and `tasks.loop(opts)(callback)` create repeating `Loop` objects. Options support positive `seconds`, `minutes`, or `hours`; `time` accepts `HH:MM[:SS]`, `{ hour, minute, second }`, or a non-empty list; `count`, `reconnect`, retry exceptions, and backoff values are also accepted.
+`tasks.loop(callback, opts)` and `tasks.loop(opts)(callback)` create repeating `Loop` objects. Options support positive `seconds`, `minutes`, or `hours`; `time` accepts `HH:MM[:SS]`, `{ hour, minute, second }`, or a non-empty list; `count`, `reconnect`, `retry_exceptions`, `backoff` (default `1`), and `max_backoff` (default `300`) are also accepted.
 
-`Loop` methods include `start`, `stop`, `cancel`, `is_running`, `change_interval`, `before_loop`, `after_loop`, `error`, `add_exception_type`, and `clear_exception_types`.
+`Loop` methods include `start`, `stop`, `cancel`, `is_running`, `failed`, `current_loop`, `next_iteration`, `change_interval`, `before_loop`, `after_loop`, `error`, `add_exception_type`, and `clear_exception_types`.

@@ -9,11 +9,11 @@ This page groups public model families that are returned by `Client`, `Guild`, `
 | Invites and webhooks | `Invite`, `Webhook` | Channel/guild REST operations. |
 | Threads and forum data | `Thread` | Channel creation and gateway thread events. |
 | Emoji and stickers | `Emoji`, `PartialEmoji`, `Sticker` | Guild/application emoji and guild sticker routes. |
-| Polls | `Poll`, `PollAnswer` | `Message.poll` and poll vote gateway updates. |
-| Events and moderation | `ScheduledEvent`, `AutoModRule`, audit-log models | Guild REST APIs and gateway events. |
-| Community configuration | `Onboarding`, `WelcomeScreen`, `Widget`, `Template`, `StageInstance` | Guild configuration routes. |
+| Polls | `Poll`, `PollMedia`, `PollAnswer`, `PollAnswerCount`, `PollResults` | `Message.poll` and poll vote gateway updates. |
+| Events and moderation | `ScheduledEvent`, `AutoModRule`, `AuditLogEntry` | Guild REST APIs and gateway events. |
+| Community configuration | `Onboarding`, `WelcomeScreen`, `Widget`, `Template`, `StageInstance`, `Integration`, `IncidentsData` | Guild configuration and moderation routes. |
 | Soundboard | `Sound` | `Bot:fetch_default_sounds`, guild sound routes, voice-channel playback. |
-| Applications and monetization | Application info, role-connection metadata, SKU, Entitlement, Subscription | `Client` application methods and gateway events. |
+| Applications and monetization | `AppInfo`, `PartialAppInfo`, role-connection metadata, `SKU`, `Entitlement`, `Subscription` | `Client` application methods and gateway events. |
 
 ## Polls
 
