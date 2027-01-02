@@ -1,12 +1,12 @@
-# Бенчмарк: discord.py vs discord.js vs discord.lua
+# Бенчмарк: discord.py vs discord.js vs discord.lua vs Discordia
 
-Набір відтворюваних бенчмарків для порівняння **discord.py** (Python), **discord.js** (Node.js) та **discord.lua** (Luvit / LuaJIT) за чотирма сценаріями:
+Набір відтворюваних бенчмарків для порівняння **discord.py** (Python), **discord.js** (Node.js), **discord.lua** (Luvit / LuaJIT) та **Discordia** (Luvit / LuaJIT) за чотирма сценаріями:
 
 1. **Холодний старт і базова пам'ять (`startup`)**: час завантаження модуля (`import_ms`), ініціалізація бота з 10 префікс-командами та 5 слухачами подій (`init_ms`), зовнішній wall-clock холодний старт (`total_cold_start_ms`), `RSS` та `Peak RSS` (`VmHWM`).
 2. **Локальний mock Gateway (`gateway`)**: підключення до локального WebSocket/REST-сервера (`mock_server.py`), гідратація однакових `READY` + `GUILD_CREATE` пейлоадів, 10 000 звернень до кешу (`guilds` / `channels` / `members`), швидкісний потік `MESSAGE_CREATE` і споживання RAM до/після навантаження.
 3. **Мікробенчмарки та mock REST (`micro`)**:
    - створення й серіалізація `Embed` у JSON (`10 000 × scale`);
-   - створення й серіалізація UI-компонентів (`View` / `ActionRow`, 3 `Button` + `Select` з 5 опціями) у JSON (`5 000 × scale`);
+   - створення й серіалізація UI-компонентів (`View` / `ActionRow`, 3 `Button` + `Select` з 5 опціями) у JSON (`5 000 × scale`) — *пропущено для Discordia, оскільки в ньому немає API компонентів/UI*;
    - парсинг сирого JSON у модель `Message` (`10 000 × scale`);
    - диспетчеризація префікс-команд `!ping arg1 arg2` серед 20 зареєстрованих команд (`5 000 × scale`);
    - HTTP REST-клієнт проти локального mock-сервера: послідовні `POST /channels/{id}/messages` (`200 × scale`), конкурентні з concurrency=10 по 10 каналах (`200 × scale`), а також автоматичне відновлення після `429 Too Many Requests` (`Retry-After: 0.05`).
@@ -34,7 +34,14 @@ benchmarks/
 │   ├── bench_gateway.mjs
 │   ├── bench_micro.mjs
 │   └── bench_live.mjs
-└── lua/
+├── lua/
+│   ├── common.lua
+│   ├── bench_startup.lua
+│   ├── bench_gateway.lua
+│   ├── bench_micro.lua
+│   └── bench_live.lua
+└── discordia/
+    ├── package.lua
     ├── common.lua
     ├── bench_startup.lua
     ├── bench_gateway.lua
@@ -59,7 +66,15 @@ export PATH="$HOME/.local/luvit:$PATH"
 lit install
 ```
 
-### 2. discord.py
+### 2. Discordia (Luvit)
+
+Потрібні ті самі `luvit` / `lit`:
+
+```bash
+(cd benchmarks/discordia && lit install)
+```
+
+### 3. discord.py
 
 ```bash
 python3 -m venv benchmarks/python/.venv
@@ -68,7 +83,7 @@ benchmarks/python/.venv/bin/pip install -r benchmarks/python/requirements.txt
 
 `run.py` автоматично знаходить `benchmarks/python/.venv/bin/python`.
 
-### 3. discord.js
+### 4. discord.js
 
 ```bash
 npm --prefix benchmarks/js install
@@ -155,27 +170,32 @@ python3 benchmarks/mock_server.py --http-port 18080 --ws-port 18081 --guilds 5 -
 ### Порядок запуску
 
 1. Відкрийте вкладку **Actions → Benchmark → Run workflow**.
-2. Оберіть `execution_mode` (`sync` або `parallel`) і за потреби змініть параметри (`targets` — `all` або `python,js,lua`, `suites`, `include_live`, `cache_mode`, `startup_runs`, `guilds`, `members_per_guild`, `messages`, `micro_scale`).
+2. Оберіть `execution_mode` (`sync` або `parallel`) і за потреби змініть параметри (`targets` — `all` або `python,js,lua,discordia`, `suites`, `include_live`, `cache_mode`, `startup_runs`, `guilds`, `members_per_guild`, `messages`, `micro_scale`).
 3. Після завершення Markdown-таблиця автоматично публікується в **Job Summary** (`$GITHUB_STEP_SUMMARY`), а файли `latest.json` та `latest.md` завантажуються як артефакт `benchmark-results-<mode>-<run_number>` (зберігається 30 днів).
 
 Для режиму `include_live: true` додайте секрет репозиторію `DISCORD_BOT_TOKEN` у **Settings → Secrets and variables → Actions**.
 
 ## Методологія та чесність порівняння
 
-- **Однакові вхідні дані**: `fixtures.py` генерує детерміновані Discord API v10 об'єкти. `mock_server.py` серіалізує `GUILD_CREATE` та `MESSAGE_CREATE` один раз і віддає ідентичні байти всім бібліотекам.
-- **Стиснення WebSocket (`zlib-stream`)**: `discord.py` за замовчуванням підключається з `?compress=zlib-stream`, тоді як `discord.js` та `discord.lua` використовують нестиснутий JSON. `mock_server.py` підтримує обидва режими прозоро (`zlib.compressobj(level=1)` + `Z_SYNC_FLUSH` для `discord.py`), але в таблиці `gateway` явно вказано колонку `Transport`, щоб цю різницю було видно.
-- **Кешування повідомлень**: у режимі `--cache-mode aligned` (за замовчуванням) ліміт кешу повідомлень вирівнюється до `--message-cache` (1000) для всіх трьох бібліотек (`max_messages` у `discord.py`, `Options.cacheWithLimits` у `discord.js`, `MessageStore.new(limit)` у `discord.lua`). У режимі `--cache-mode default` кожна бібліотека використовує власні типові значення (`1000` / `200` / `10000`).
+- **Однакові вхідні дані**: `fixtures.py` генерує детерміновані Discord API v10 об'єкти (із порожніми `private_channels`/`relationships`/`presences` для сумісності з Discordia v8 `READY`). `mock_server.py` серіалізує `GUILD_CREATE` та `MESSAGE_CREATE` один раз і віддає ідентичні байти всім чотирьом бібліотекам.
+- **Стиснення WebSocket (`zlib-stream`)**: `discord.py` за замовчуванням підключається з `?compress=zlib-stream`, тоді як `discord.js`, `discord.lua` та `Discordia` використовують нестиснутий JSON. `mock_server.py` підтримує обидва режими прозоро (`zlib.compressobj(level=1)` + `Z_SYNC_FLUSH` для `discord.py`), але в таблиці `gateway` явно вказано колонку `Transport`, щоб цю різницю було видно.
+- **Кешування повідомлень**: у режимі `--cache-mode aligned` (за замовчуванням) ліміт кешу повідомлень вирівнюється до `--message-cache` (1000) для `discord.py`, `discord.js` та `discord.lua` (`max_messages`, `Options.cacheWithLimits`, `MessageStore.new(limit)`). `Discordia` використовує `WeakCache` без фіксованого числового ліміту (повідомлення можуть вивантажуватися GC під час burst-тесту). У режимі `--cache-mode default` бібліотеки використовують власні типові значення (`1000` / `200` / `10000`).
+- **Особливості `Discordia` (v2.13.1)**:
+  - HTTP-запити перенаправляються з `https://discord.com/api/v8` на `mock_server.py` через `install_http_redirect()` перед `require("discordia")`.
+  - Для чесного вимірювання HTTP RTT/throughput виставлено `routeDelay = 0` (типовий для Discordia `250 ms` per-route sleep вимірював би лише затримку м'ютекса).
+  - У `bench_micro.lua` немає UI/Components builder API (метрика пропущена), `Embed` будується як звичайна Lua-таблиця, а префікс-команди маршрутизуються ручним табличним роутером із розбиттям аргументів.
+  - Discordia v2.13.1 очікує `retry_after` у мілісекундах (API v8), тому `retry_after: 0.05` із mock-сервера v10 сприймається як ~0.05 мс замість 50 мс — це явно зазначається в секції `Notes` звіту.
 - **Синхронізація фази `MESSAGE_CREATE`**: потік повідомлень запускається лише після явного `POST /bench/start-messages`, коли клієнт завершив гідратацію серверів і виміряв кеш-пошук. Це прибирає race conditions і розділяє час `guild_ingest_ms` від чистої пропускної здатності повідомлень.
-- **Префікс-команди в `discord.js`**: оскільки `discord.js` v14 не має вбудованого фреймворку префікс-команд, `bench_micro.mjs` використовує ідіоматичний роутер на базі `Collection` (`startsWith` + `split` + `commands.get`). Це відображено в `note` у `latest.json`.
+- **Префікс-команди в `discord.js`**: оскільки `discord.js` v14 не має вбудованого фреймворку префікс-команд, `bench_micro.mjs` використовує ідіоматичний роутер на базі `Collection` (`startsWith` + `split` + `commands.get`). Це відображено в `note` у `latest.json` та в секції `Notes` звіту.
 - **REST URL**: `discord.py` (`Route.BASE`) і `discord.lua` (`http.base_url`) отримують `http://127.0.0.1:<port>/api/v10`, а `discord.js` (`rest.api`) — `http://127.0.0.1:<port>/api` без `/v10`.
-- **Вимірювання пам'яті**: на Linux зчитуються `VmRSS` і `VmHWM` із `/proc/self/status` (для всіх трьох рантаймів однаково). Для `discord.lua` додатково записується `lua_heap_mb` (`collectgarbage("count")`).
+- **Вимірювання пам'яті**: на Linux зчитуються `VmRSS` і `VmHWM` із `/proc/self/status` (однаково для всіх чотирьох рантаймів). Для `discord.lua` і `Discordia` додатково записується `lua_heap_mb` (`collectgarbage("count")`).
 - **Чому `live` обмежений легкими запитами**: щоб не впиратися в rate limits Discord API і мережевий джитер, живий режим міряє лише час підключення до `READY`, RSS, `gateway ping` та 5× `GET /users/@me`.
 
 ## Доступні прапорці `run.py`
 
 | Прапорець | За замовчуванням | Опис |
 | :--- | :--- | :--- |
-| `--targets` | `all` | `all` (усі послідовно) або список через кому: `python,js,lua` |
+| `--targets` | `all` | `all` (усі послідовно) або список через кому: `python,js,lua,discordia` |
 | `--suites` | `startup,gateway,micro` | Набори тестів через кому |
 | `--include-live` | `false` | Додати живий тест до обраних наборів |
 | `--mode` | `sync` | Режим у метаданих звіту: `sync` або `parallel` |

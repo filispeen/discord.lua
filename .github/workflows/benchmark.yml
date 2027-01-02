@@ -12,7 +12,7 @@ on:
           - parallel
         default: 'sync'
       targets:
-        description: 'Targets: all, or comma-separated python,js,lua'
+        description: 'Targets: all, or comma-separated python,js,lua,discordia'
         required: true
         type: string
         default: 'all'
@@ -83,20 +83,35 @@ jobs:
           cache: 'pip'
           cache-dependency-path: 'benchmarks/python/requirements.txt'
 
+      - name: Resolve target flags
+        id: targets
+        env:
+          INPUT_TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import os, sys
+          sys.path.insert(0, "benchmarks")
+          from run import ALL_TARGETS, expand_targets
+          selected = set(expand_targets(os.environ["INPUT_TARGETS"]))
+          for target in ALL_TARGETS:
+              print(f"{target}={str(target in selected).lower()}")
+          ' >> "$GITHUB_OUTPUT"
+
       - name: Set up Node.js
-        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'js')
+        if: steps.targets.outputs.js == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '22'
 
       - name: Set up Luvit & pinned dependencies
-        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'lua')
+        if: steps.targets.outputs.lua == 'true' || steps.targets.outputs.discordia == 'true'
         uses: ./.github/actions/setup-luvit
         with:
-          install-deps: 'true'
+          install-deps: ${{ steps.targets.outputs.lua }}
 
       - name: Install discord.py
-        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'python')
+        if: steps.targets.outputs.python == 'true'
         run: |
           set -euo pipefail
           python3 -m venv benchmarks/python/.venv
@@ -104,10 +119,35 @@ jobs:
           benchmarks/python/.venv/bin/pip install -r benchmarks/python/requirements.txt
 
       - name: Install discord.js
-        if: contains(inputs.targets, 'all') || contains(inputs.targets, 'js')
+        if: steps.targets.outputs.js == 'true'
         run: |
           set -euo pipefail
           npm --prefix benchmarks/js install --no-audit --no-fund
+
+      - name: Cache Discordia deps
+        if: steps.targets.outputs.discordia == 'true'
+        uses: actions/cache@v6
+        with:
+          path: benchmarks/discordia/deps
+          key: discordia-deps-${{ runner.os }}-${{ hashFiles('benchmarks/discordia/package.lua') }}
+
+      - name: Install Discordia
+        if: steps.targets.outputs.discordia == 'true'
+        working-directory: benchmarks/discordia
+        run: |
+          set -euo pipefail
+          if [ -d deps/discordia ]; then
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            rm -rf deps
+            if lit install; then
+              exit 0
+            fi
+            echo "Discordia lit install failed (attempt ${attempt}/3), retrying..."
+            sleep 5
+          done
+          exit 1
 
       - name: Run benchmarks
         id: bench
@@ -237,10 +277,10 @@ jobs:
           node-version: '22'
 
       - name: Set up Luvit & pinned dependencies
-        if: matrix.target == 'lua'
+        if: matrix.target == 'lua' || matrix.target == 'discordia'
         uses: ./.github/actions/setup-luvit
         with:
-          install-deps: 'true'
+          install-deps: ${{ matrix.target == 'lua' && 'true' || 'false' }}
 
       - name: Install discord.py
         if: matrix.target == 'python'
@@ -255,6 +295,31 @@ jobs:
         run: |
           set -euo pipefail
           npm --prefix benchmarks/js install --no-audit --no-fund
+
+      - name: Cache Discordia deps
+        if: matrix.target == 'discordia'
+        uses: actions/cache@v6
+        with:
+          path: benchmarks/discordia/deps
+          key: discordia-deps-${{ runner.os }}-${{ hashFiles('benchmarks/discordia/package.lua') }}
+
+      - name: Install Discordia
+        if: matrix.target == 'discordia'
+        working-directory: benchmarks/discordia
+        run: |
+          set -euo pipefail
+          if [ -d deps/discordia ]; then
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            rm -rf deps
+            if lit install; then
+              exit 0
+            fi
+            echo "Discordia lit install failed (attempt ${attempt}/3), retrying..."
+            sleep 5
+          done
+          exit 1
 
       - name: Run target benchmark
         id: bench
